@@ -18,7 +18,53 @@ public static class ApiDocumentation
                 {
                     Title = "AspNetLearning API",
                     Version = "v1",
-                    Description = "會員、待辦事項與 Refresh Token API。先註冊／登入，再使用 JWT 呼叫受保護端點。"
+                    Description = """
+                        會員、待辦事項與 Refresh Token API。先註冊或登入，再使用 JWT 呼叫受保護端點。
+
+                        ## 聊天室 SignalR Hub
+
+                        在 `/hubs/chat` 使用登入取得的 Access Token 建立 SignalR 連線。用 `connection.invoke()` 呼叫方法，用 `connection.on()` 接收伺服器事件。
+
+                        ### 前端呼叫
+
+                        | 方法 | 參數 | 結果 |
+                        | --- | --- | --- |
+                        | `GetRecentMessages` | 無 | 最近最多 50 則訊息，依 Id 升冪排列。 |
+                        | `GetOlderMessages` | `beforeId` 為正整數 | Id 小於游標的最近最多 50 則，依 Id 升冪排列。 |
+                        | `GetNewerMessages` | `afterId` 不小於 0，`throughId` 大於 `afterId` | 回傳 `afterId < id <= throughId` 的最多 50 則，依 Id 升冪排列，用於重連補收。 |
+                        | `GetMissingMessageIds` | `messageIds` 包含 1 至 50 個正整數 Id | 回傳已刪除或不存在的 Id 陣列，用於重連核對訊息與引用。 |
+                        | `SendMessage` | `content` 去除首尾空白後須為 1 至 500 字元 | 無回傳資料。儲存後廣播 `MessageReceived`。 |
+                        | `SendReply` | `content` 規則同上，`replyToMessageId` 指向仍可見的訊息 | 無回傳資料。儲存後廣播含引用的 `MessageReceived`。 |
+                        | `DeleteMessage` | `messageId` 為自己的未刪除訊息 Id | 無回傳資料。成功後廣播 `MessageDeleted`。 |
+
+                        同一會員每 10 秒最多傳送 5 則，傳訊和回覆共用限額。超過限額時 `invoke()` 失敗並帶有 `CHAT_RATE_LIMIT`。
+
+                        ### 伺服器廣播
+
+                        - `MessageReceived(message)` 傳回 `id`、`userId`、`nickname`、`content`、`createdAtUtc` 與 `replyTo`，格式也適用於上述訊息查詢。
+                        - `MessageDeleted(messageId)` 傳回已刪除的 Id。回覆正文會保留，引用框顯示「原訊息已刪除」。
+
+                        一般訊息的 `replyTo` 為 `null`。有引用時包含原訊息的 `id`、`userId`、`nickname` 和 `content`。原訊息刪除後，引用保留 `id`，其餘三個欄位皆為 `null`。
+
+                        ### JavaScript 範例
+
+                        ```javascript
+                        import { HubConnectionBuilder } from '@microsoft/signalr'
+
+                        const connection = new HubConnectionBuilder()
+                          .withUrl('/hubs/chat', { accessTokenFactory: () => accessToken })
+                          .withAutomaticReconnect()
+                          .build()
+
+                        connection.on('MessageReceived', message => console.log(message))
+                        connection.on('MessageDeleted', messageId => console.log(messageId))
+
+                        await connection.start()
+                        const messages = await connection.invoke('GetRecentMessages')
+                        ```
+
+                        範例適用於已安裝 SignalR 用戶端、透過同源路徑連線的前端。`accessToken` 來自登入回應。若要試用聊天室畫面，可開啟 [本機前端](http://localhost:8181)。
+                        """
                 };
                 document.Components ??= new OpenApiComponents();
                 document.Components.SecuritySchemes = new Dictionary<string, IOpenApiSecurityScheme>
