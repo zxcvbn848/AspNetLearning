@@ -29,6 +29,8 @@ public sealed class AppDbContext : DbContext
     /// <summary>公開聊天室的訊息紀錄。</summary>
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
+    public DbSet<ChatMessageRevision> ChatMessageRevisions => Set<ChatMessageRevision>();
+
     /// <summary>
     /// 設定 TodoItem 與 PostgreSQL 資料表的對應規則及初始資料。
     /// </summary>
@@ -116,6 +118,15 @@ public sealed class AppDbContext : DbContext
             entity.HasOne(message => message.ReplyToMessage).WithMany()
                 .HasForeignKey(message => message.ReplyToMessageId).OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(message => message.CreatedAtUtc);
+        });
+
+        modelBuilder.Entity<ChatMessageRevision>(entity =>
+        {
+            entity.ToTable("chat_message_revisions");
+            entity.HasKey(revision => new { revision.MessageId, revision.Version });
+            entity.Property(revision => revision.Content).IsRequired().HasMaxLength(500);
+            entity.HasOne<ChatMessage>().WithMany().HasForeignKey(revision => revision.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
