@@ -37,6 +37,7 @@ public static class ApiDocumentation
                         | `SendMessage` | `content` 去除首尾空白後須為 1 至 500 字元 | 無回傳資料。儲存後廣播 `MessageReceived`。 |
                         | `SendReply` | `content` 規則同上，`replyToMessageId` 指向仍可見的訊息 | 無回傳資料。儲存後廣播含引用的 `MessageReceived`。 |
                         | `EditMessage` | `messageId` 為自己的未刪除訊息 Id，`content` 規則同上 | 無回傳資料。儲存後廣播 `MessageEdited`。 |
+                        | `GetMessageEditHistory` | 自己的 `messageId`；首次傳 `beforeVersion: null`，下一頁傳回應的 `nextBeforeVersion` | 每頁最多 20 筆舊版本，由新到舊。每筆包含 `version`、`content` 和 `replacedAtUtc`。 |
                         | `DeleteMessage` | `messageId` 為自己的未刪除訊息 Id | 無回傳資料。成功後廣播 `MessageDeleted`。 |
 
                         同一會員每 10 秒最多傳送 5 則，傳訊和回覆共用限額。超過限額時 `invoke()` 失敗並帶有 `CHAT_RATE_LIMIT`。
@@ -46,6 +47,8 @@ public static class ApiDocumentation
                         - `MessageReceived(message)` 傳回 `id`、`userId`、`nickname`、`content`、`createdAtUtc`、`replyTo` 與 `editVersion`，格式也適用於上述訊息查詢。
                         - `MessageEdited(edit)` 傳回 `id`、`content` 和 `editVersion`，格式也適用於 `GetMessageChanges` 的 `edits`。版本自 0 起算，每次編輯遞增。
                         - `MessageDeleted(messageId)` 傳回已刪除的 Id。回覆正文會保留，引用框顯示「原訊息已刪除」。
+
+                        只有作者可以讀取已保存的編輯歷史。訊息刪除時會一併清除舊版本。
 
                         一般訊息的 `replyTo` 為 `null`。有引用時包含原訊息的 `id`、`userId`、`nickname`、`content` 和 `editVersion`。原訊息刪除後，引用保留 `id`，作者與內容皆為 `null`，版本為 0。
 

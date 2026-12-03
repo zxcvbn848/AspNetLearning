@@ -10,3 +10,7 @@ public sealed record ChatReplyPreview(long Id, int? UserId, string? Nickname, st
 public sealed record ChatMessageEdit(long Id, string Content, int EditVersion);
 
 public sealed record ChatMessageChanges(long[] MissingIds, ChatMessageEdit[] Edits);
+
+public sealed record ChatMessageRevisionResponse(int Version, string Content, DateTime ReplacedAtUtc);
+
+public sealed record ChatMessageHistoryPage(ChatMessageRevisionResponse[] Revisions, int? NextBeforeVersion);
