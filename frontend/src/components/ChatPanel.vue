@@ -9,6 +9,17 @@ import {
 } from '../services/chatHistory'
 import { useChatReadingState } from '../composables/useChatReadingState'
 
+interface ChatRevision {
+  version: number
+  content: string
+  replacedAtUtc: string
+}
+
+interface ChatHistoryPage {
+  revisions: ChatRevision[]
+  nextBeforeVersion: number | null
+}
+
 const messages = ref<ChatMessage[]>([])
 const draft = ref('')
 const replyTargetId = ref<number | null>(null)
@@ -23,6 +34,13 @@ const deleting = ref(false)
 const editTargetId = ref<number | null>(null)
 const editDraft = ref('')
 const editing = ref(false)
+const historyDialog = ref<HTMLDialogElement | null>(null)
+const historyMessageId = ref<number | null>(null)
+const revisions = ref<ChatRevision[]>([])
+const nextBeforeVersion = ref<number | null>(null)
+const loadingRevisions = ref(false)
+const revisionError = ref('')
+let revisionRequest = 0
 const loadingOlder = ref(false)
 const hasMore = ref(false)
 const messageList = ref<HTMLElement | null>(null)
@@ -80,7 +98,43 @@ function removeMessages(ids: number[]): void {
   if (replyTargetId.value !== null && deletedIds.has(replyTargetId.value)) replyTargetId.value = null
   if (deleteTargetId.value !== null && deletedIds.has(deleteTargetId.value)) deleteTargetId.value = null
   if (editTargetId.value !== null && deletedIds.has(editTargetId.value)) editTargetId.value = null
+  if (historyMessageId.value !== null && deletedIds.has(historyMessageId.value)) historyDialog.value?.close()
   void nextTick(onMessageScroll)
+}
+
+function resetRevisionHistory(): void {
+  revisionRequest++
+  historyMessageId.value = null
+  revisions.value = []
+  nextBeforeVersion.value = null
+  loadingRevisions.value = false
+  revisionError.value = ''
+}
+
+function openRevisionHistory(id: number): void {
+  resetRevisionHistory()
+  historyMessageId.value = id
+  historyDialog.value?.showModal()
+  void loadRevisions()
+}
+
+async function loadRevisions(): Promise<void> {
+  const id = historyMessageId.value
+  const hub = connection
+  if (id === null || loadingRevisions.value || hub?.state !== HubConnectionState.Connected) return
+  const request = ++revisionRequest
+  loadingRevisions.value = true
+  revisionError.value = ''
+  try {
+    const page = await hub.invoke<ChatHistoryPage>('GetMessageEditHistory', id, nextBeforeVersion.value)
+    if (disposed || request !== revisionRequest || !historyDialog.value?.open) return
+    revisions.value.push(...page.revisions)
+    nextBeforeVersion.value = page.nextBeforeVersion
+  } catch {
+    if (request === revisionRequest) revisionError.value = '編輯歷史載入失敗，請再試一次。'
+  } finally {
+    if (request === revisionRequest) loadingRevisions.value = false
+  }
 }
 
 function applyEdits(edits: ChatMessageEdit[]): void {
@@ -335,6 +389,8 @@ onBeforeUnmount(() => {
         <button type="button" class="secondary-button chat-reply-button"
           :disabled="status !== 'connected' || sending" @click="selectReply(message)">回覆</button>
         <template v-if="message.userId === currentUserId && editTargetId !== message.id">
+          <button v-if="message.editVersion > 0" type="button" class="secondary-button chat-reply-button"
+            :disabled="status !== 'connected'" @click="openRevisionHistory(message.id)">編輯歷史</button>
           <button type="button" class="secondary-button chat-reply-button"
             :disabled="status !== 'connected' || editing || deleting" @click="startEdit(message)">編輯</button>
           <button v-if="deleteTargetId !== message.id" type="button" class="secondary-button chat-reply-button"
@@ -367,6 +423,32 @@ onBeforeUnmount(() => {
       </div>
       <p class="chat-error" role="alert">{{ errorMessage }}</p>
     </form>
+    <dialog ref="historyDialog" class="edit-dialog" aria-labelledby="chat-history-title" @close="resetRevisionHistory">
+      <div class="edit-form">
+        <h2 id="chat-history-title">編輯歷史</h2>
+        <p v-if="revisionError" class="edit-error" role="alert">{{ revisionError }}</p>
+        <p v-else-if="loadingRevisions" role="status">載入中…</p>
+        <p v-else-if="revisions.length === 0">沒有已保存的舊版本。</p>
+        <ol v-if="revisions.length" class="chat-revision-list">
+          <li v-for="revision in revisions" :key="revision.version">
+            <div class="chat-meta">
+              <strong>{{ revision.version === 0 ? '原始版本' : `版本 ${revision.version}` }}</strong>
+              <time :datetime="revision.replacedAtUtc">
+                {{ new Date(revision.replacedAtUtc).toLocaleString('zh-TW') }} 已編輯
+              </time>
+            </div>
+            <p>{{ revision.content }}</p>
+          </li>
+        </ol>
+        <div class="dialog-actions">
+          <button v-if="revisionError || nextBeforeVersion !== null" type="button" class="secondary-button"
+            :disabled="loadingRevisions || status !== 'connected'" @click="loadRevisions">
+            {{ revisionError ? '再試一次' : '載入更早版本' }}
+          </button>
+          <form method="dialog"><button type="submit" class="secondary-button" autofocus>關閉</button></form>
+        </div>
+      </div>
+    </dialog>
   </section>
 </template>
 
@@ -402,6 +484,9 @@ onBeforeUnmount(() => {
 .chat-form .input-row { display: flex; gap: 10px; }
 .chat-form input, .chat-edit-form input { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: var(--field); }
 .chat-edit-form input { display: block; width: 100%; margin-top: 8px; }
+.chat-revision-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.chat-revision-list li { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.chat-revision-list p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-form button { padding: 10px 18px; color: var(--button-text); background: var(--button-background); }
 .chat-error { min-height: 1.4em; margin: 0; color: var(--danger); }
 @media (max-width: 600px) { .chat-form .input-row { flex-direction: column; } }
