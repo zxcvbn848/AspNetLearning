@@ -434,7 +434,7 @@ onBeforeUnmount(() => {
             <div class="chat-meta">
               <strong>{{ revision.version === 0 ? '原始版本' : `版本 ${revision.version}` }}</strong>
               <time :datetime="revision.replacedAtUtc">
-                {{ new Date(revision.replacedAtUtc).toLocaleString('zh-TW') }} 被取代
+                {{ new Date(revision.replacedAtUtc).toLocaleString('zh-TW') }} 已編輯
               </time>
             </div>
             <p>{{ revision.content }}</p>
