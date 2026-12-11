@@ -154,3 +154,32 @@ Compose 透過 `docker/` 的三份 Dockerfile 建立本機映像；開發容器�
 ## 最新交接狀態
 
 僅針對仍有漏洞的項目處理，沒有升級 Node.js、.NET、PostgreSQL 主版本。第二階段實際變更為 `docker/db.Dockerfile` 及本文件；npm 12.2.1 只建了隔離評估映像，未套用。資料庫目前的 Trivy 報告為 0，仍需持續更新漏洞資料庫追蹤；npm 保留 8 筆，Ubuntu 保留 24 筆。本次未新增忽略規則或隱藏未修補項目。變更透過獨立安全修補分支提出至 dev；提交與 PR 狀態以儲存庫紀錄為準。雲端 CI／AMD64 及未知漏洞仍不在已完成驗證範圍。
+
+## 2026-12-10：Node.js 12 月安全更新
+
+依 [Node.js 2026-12-09 官方安全公告](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)，本次 Node 22 修補版為 22.24.0，Node 26 修補版為 26.15.0。以下是執行中的程序或執行紀錄實測，並非只讀映像標籤。
+
+| 執行方式 | 更新前實測 | 本次處理與驗證 |
+|---|---|---|
+| 本機前端容器及其 Vite 程序 | Node 22.23.4，二進位 /usr/local/bin/node | Docker 基底固定為 node:22.24.0-alpine；重建後，實際 Vite 程序確認為 22.24.0，前端 HTTP 200 |
+| GitHub Actions 前端工作 | 最近一次 CI 為 2026-12-02，run 46843978096、job 143331437928，setup-node 日誌記錄 node: v22.23.5 | workflow 固定 node-version: 22.24.0；尚未推送或觸發新雲端 CI，不把設定值視為已驗證的雲端執行版本 |
+| Mac 直接執行本專案 Vite | 在專案 npm 環境查得 Node 26.13.1；於暫存目錄安裝相同 lockfile 後實際執行 Vite 8.3.4 --version，亦回報 darwin-arm64 node-v26.13.1 | 僅建議將既有 Node 26 安裝更新至至少 26.15.0；依使用者要求，未變更全域 Node 或 npm |
+
+驗證：修補映像實測 Node 22.24.0；npm ci、vue-tsc 與 Vite 正式建置通過，6 項前端單元測試通過。僅重建 frontend 服務並使用 --no-deps，已比對確認 .NET 後端與資料庫的容器 ID、映像 ID 均未變更。原始前端依賴清單與鎖定檔不變；本次沒有修改其他專案或部署，也未執行後端測試。
+
+影響判定：更新前容器與最近一次 CI 的 Node 22、Mac 的 Node 26 版本均早於本次修補版；這是執行環境版本受影響的證據，不代表已證明此 Vite 設定能觸發公告中每一個漏洞。未執行攻擊重現。
+
+另於本次鎖定安裝發現一項獨立的 npm 高風險依賴：ws（GHSA-37g9-w4hg-h9qr，7.x 修補版為 7.5.14）。此項不屬於 Node 執行環境版本修補，已保留待後續處理，未執行 audit fix 或變更套件版本。公告：[ws 安全公告](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)。
+
+## 2026-12-10：修補 SignalR 的 ws 間接依賴
+
+- 公告：[GHSA-37g9-w4hg-h9qr／CVE-2026-140009](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)。ws 7.x 的修補起點為 7.5.14。
+- 既有 `@microsoft/signalr@10.0.11` 允許 `ws: ^7.5.10`。使用 npm 的鎖定檔更新功能後，`frontend/package-lock.json` 由 7.5.13 更新至相容的 7.5.15；後者另含上游 7.x 回補修正，見 [7.5.15 發行紀錄](https://github.com/websockets/ws/releases/tag/7.5.15)。
+- 實際套件差異只有 ws 的版本、下載網址與完整性校驗值；`frontend/package.json` 不變，沒有新增直接依賴、override 或升級主版本。先前尚未提交的 Node 22.24.0／CI／安全紀錄修改均保留。
+- 在 Node 22.24.0 的隔離前端容器完成 npm ci、npm ls ws（確認 SignalR → ws 7.5.15）、npm audit、Vite 8.3.4 正式建置及 6 項前端單元測試，全部通過；npm 專案直接與間接依賴複掃未回報已知漏洞。
+- 已只重建本機 frontend 開發容器，實際安裝 ws 7.5.15。正常 WebSocket 握手、訊息往返及 ping/pong 心跳自檢通過，Vite HTTP 200。後端與資料庫的容器 ID／映像 ID 比對未變，未執行後端或完整 SignalR 整合測試，沒有建立測試會員或資料。
+- 本次沒有修改其他專案、Mac 全域安裝或部署。Mac 的 Node 26.13.1 建議更新至至少 26.15.0，依先前要求仍未動全域安裝；新的雲端 CI 尚未執行。零漏洞結果只涵蓋本次 npm 專案依賴，不代表 npm 工具、系統映像或未知漏洞皆已排除。
+
+### 獨立 PR 分支驗證
+
+安全修補從最新 dev 建立獨立分支，只包含前端 Dockerfile、CI、前端鎖定檔與本文件，不包含聊天室 PR #38／#39。此 dev 基礎分支有 5 項前端測試，Node 22.24.0 下的 npm ci、ws 7.5.15 依賴確認、npm audit、Vite build 與 5 項測試均通過。前述 6 項測試是原聊天室工作目錄的驗證紀錄；兩者已分別確認。GitHub CI 的實際執行版本與狀態以 PR 的執行日誌為準。
