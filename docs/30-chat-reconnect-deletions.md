@@ -21,8 +21,8 @@ flowchart TD
 ## 程式碼閱讀順序
 
 1. [ChatPanel.vue](../frontend/src/components/ChatPanel.vue) 的 `loadHistory` 先補收，再核對已載入的資料。`olderBeforeId` 保存查到的最舊 Id，即使該則訊息被移除也能用它繼續往前翻頁。
-2. [chatHistory.ts](../frontend/src/services/chatHistory.ts) 的 `syncChatDeletions` 用 `Set` 去重後分批。每批回來都確認這輪重連仍有效，才把結果交給畫面。
-3. [ChatHub.cs](../Hubs/ChatHub.cs) 的 `GetMissingMessageIds` 只讀取未刪除的 Id，再用 `Except` 算出差集。以 Laravel Query Builder 類比，可以用 `whereIn('id', $ids)->where('is_deleted', false)->pluck('id')` 取得仍可見的 Id，再用 `array_diff` 求差集。
+2. [chatHistory.ts](../frontend/src/services/chatHistory.ts) 的 `syncChatChanges` 用 `Set` 去重後分批。每批回來都確認這輪重連仍有效，才把結果交給畫面。
+3. [ChatHub.cs](../Hubs/ChatHub.cs) 的 `GetMessageChanges` 只讀取未刪除的資料，再用 `Except` 算出差集。這個方法也會回傳[已編輯的內容](31-edit-own-chat-message.md)。以 Laravel Query Builder 類比，可以用 `whereIn('id', $ids)->where('is_deleted', false)->pluck('id')` 取得仍可見的 Id，再用 `array_diff` 求差集。
 
 ## 手動驗證
 

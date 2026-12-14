@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { HubConnectionBuilder } from '@microsoft/signalr'
-import { filterDeletedChatMessages, loadChatGap, syncChatDeletions } from '../src/services/chatHistory.ts'
+import { applyChatEdits, filterDeletedChatMessages, loadChatGap, syncChatChanges } from '../src/services/chatHistory.ts'
 
 const baseUrl = process.env.API_BASE_URL ?? 'http://app:8080'
 const unique = `${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -69,7 +69,7 @@ try {
   assert.equal(firstReceived[0].replyTo, null)
 
   const original = firstReceived[0]
-  const quote = { id: original.id, userId: original.userId, nickname: '小明', content: text.trim() }
+  const quote = { id: original.id, userId: original.userId, nickname: '小明', content: text.trim(), editVersion: 0 }
   await assert.rejects(second.invoke('SendReply', '無效回覆', 0), /找不到要回覆的訊息/)
   await assert.rejects(second.invoke('SendReply', '無效回覆', Number.MAX_SAFE_INTEGER), /找不到要回覆的訊息/)
   await second.invoke('SendReply', `暱稱測試 ${unique}`, original.id)
@@ -179,7 +179,9 @@ try {
   second.on('MessageDeleted', id => secondDeleted.push(id))
   const offline = connect(secondToken, [])
   const offlineDeleted = []
+  const offlineEdits = []
   offline.on('MessageDeleted', id => offlineDeleted.push(id))
+  offline.on('MessageEdited', edit => offlineEdits.push(edit))
   await offline.start()
   let snapshot
   try {
@@ -196,13 +198,44 @@ try {
   assert.ok(visible)
 
   await second.start()
+  const firstEdits = []
+  const secondEdits = []
+  first.on('MessageEdited', edit => firstEdits.push(edit))
+  second.on('MessageEdited', edit => secondEdits.push(edit))
+  await assert.rejects(second.invoke('EditMessage', original.id, '無權編輯'), /找不到可編輯的訊息/)
+  await assert.rejects(first.invoke('EditMessage', original.id, ' '.repeat(3)), /訊息必須介於/)
+  await assert.rejects(first.invoke('EditMessage', original.id, 'x'.repeat(501)), /訊息必須介於/)
+  const edit = { id: original.id, content: `已編輯 ${unique}`, editVersion: 1 }
+  const visibleEdit = { id: visible.id, content: `畫面上已編輯 ${unique}`, editVersion: 1 }
+  await first.invoke('EditMessage', original.id, '  ' + edit.content + '  ')
+  await first.invoke('EditMessage', visible.id, visibleEdit.content)
+  await Promise.all([waitFor(firstEdits, 2), waitFor(secondEdits, 2)])
+  assert.deepEqual(firstEdits, [edit, visibleEdit])
+  assert.deepEqual(secondEdits, [edit, visibleEdit])
+  assert.deepEqual(offlineEdits, [])
+  await offline.start()
+  try {
+    await assert.rejects(offline.invoke('GetMessageChanges', []), /請提供 1 到 50 個有效的訊息 Id/)
+    await syncChatChanges(snapshot, ids => offline.invoke('GetMessageChanges', ids), ({ edits, missingIds }) => {
+      assert.deepEqual(missingIds, [])
+      snapshot = applyChatEdits(snapshot, new Map(edits.map(change => [change.id, change])))
+    }, () => true)
+    assert.deepEqual(snapshot.find(message => message.id === reply.id), { ...reply, replyTo: { ...quote, ...edit } })
+    assert.deepEqual(snapshot.find(message => message.id === visible.id), { ...visible, ...visibleEdit })
+    const historyAfterEdit = await offline.invoke('GetOlderMessages', reply.id + 1)
+    assert.deepEqual(historyAfterEdit.find(message => message.id === reply.id)?.replyTo, { ...quote, ...edit })
+  } finally {
+    await offline.stop()
+  }
+
   await assert.rejects(second.invoke('DeleteMessage', original.id), /找不到可刪除的訊息/)
   await first.invoke('DeleteMessage', original.id)
   await Promise.all([waitFor(firstDeleted, 1), waitFor(secondDeleted, 1)])
   await assert.rejects(first.invoke('DeleteMessage', original.id), /找不到可刪除的訊息/)
   await assert.rejects(second.invoke('SendReply', '已刪除的原訊息', original.id), /找不到要回覆的訊息/)
+  await assert.rejects(first.invoke('EditMessage', original.id, '已刪除的原訊息'), /找不到可編輯的訊息/)
 
-  const deletedQuote = { id: original.id, userId: null, nickname: null, content: null }
+  const deletedQuote = { id: original.id, userId: null, nickname: null, content: null, editVersion: 0 }
   const afterDeletion = await second.invoke('GetNewerMessages', original.id - 1, firstReceived[1].id)
   assert.deepEqual(afterDeletion.map(message => message.id), [firstReceived[1].id])
   assert.deepEqual(afterDeletion[0], { ...firstReceived[1], replyTo: deletedQuote })
@@ -218,11 +251,11 @@ try {
     const batchSizes = []
     const queriedIds = []
     const missingIds = new Set()
-    await syncChatDeletions(snapshot, async ids => {
+    await syncChatChanges(snapshot, async ids => {
       batchSizes.push(ids.length)
       queriedIds.push(...ids)
-      return offline.invoke('GetMissingMessageIds', ids)
-    }, ids => {
+      return offline.invoke('GetMessageChanges', ids)
+    }, ({ missingIds: ids }) => {
       for (const id of ids) missingIds.add(id)
       snapshot = filterDeletedChatMessages(snapshot, missingIds)
     }, () => true)
@@ -237,7 +270,7 @@ try {
   } finally {
     await offline.stop()
   }
-  console.log('PASS: 認證、回覆、分頁、重連補收、發送限流、刪除權限與重連同步刪除')
+  console.log('PASS: 認證、回覆、分頁、發送限流、編輯與刪除權限，以及重連同步')
 } finally {
   await Promise.all([first.stop(), second.stop()])
 }

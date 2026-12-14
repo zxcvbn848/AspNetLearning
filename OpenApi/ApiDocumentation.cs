@@ -33,18 +33,21 @@ public static class ApiDocumentation
                         | `GetOlderMessages` | `beforeId` 為正整數 | Id 小於游標的最近最多 50 則，依 Id 升冪排列。 |
                         | `GetNewerMessages` | `afterId` 不小於 0，`throughId` 大於 `afterId` | 回傳 `afterId < id <= throughId` 的最多 50 則，依 Id 升冪排列，用於重連補收。 |
                         | `GetMissingMessageIds` | `messageIds` 包含 1 至 50 個正整數 Id | 回傳已刪除或不存在的 Id 陣列，用於重連核對訊息與引用。 |
+                        | `GetMessageChanges` | `messageIds` 包含 1 至 50 個正整數 Id | 回傳 `missingIds` 與仍可見的已編輯訊息 `edits`，用於重連核對。 |
                         | `SendMessage` | `content` 去除首尾空白後須為 1 至 500 字元 | 無回傳資料。儲存後廣播 `MessageReceived`。 |
                         | `SendReply` | `content` 規則同上，`replyToMessageId` 指向仍可見的訊息 | 無回傳資料。儲存後廣播含引用的 `MessageReceived`。 |
+                        | `EditMessage` | `messageId` 為自己的未刪除訊息 Id，`content` 規則同上 | 無回傳資料。儲存後廣播 `MessageEdited`。 |
                         | `DeleteMessage` | `messageId` 為自己的未刪除訊息 Id | 無回傳資料。成功後廣播 `MessageDeleted`。 |
 
                         同一會員每 10 秒最多傳送 5 則，傳訊和回覆共用限額。超過限額時 `invoke()` 失敗並帶有 `CHAT_RATE_LIMIT`。
 
                         ### 伺服器廣播
 
-                        - `MessageReceived(message)` 傳回 `id`、`userId`、`nickname`、`content`、`createdAtUtc` 與 `replyTo`，格式也適用於上述訊息查詢。
+                        - `MessageReceived(message)` 傳回 `id`、`userId`、`nickname`、`content`、`createdAtUtc`、`replyTo` 與 `editVersion`，格式也適用於上述訊息查詢。
+                        - `MessageEdited(edit)` 傳回 `id`、`content` 和 `editVersion`，格式也適用於 `GetMessageChanges` 的 `edits`。版本自 0 起算，每次編輯遞增。
                         - `MessageDeleted(messageId)` 傳回已刪除的 Id。回覆正文會保留，引用框顯示「原訊息已刪除」。
 
-                        一般訊息的 `replyTo` 為 `null`。有引用時包含原訊息的 `id`、`userId`、`nickname` 和 `content`。原訊息刪除後，引用保留 `id`，其餘三個欄位皆為 `null`。
+                        一般訊息的 `replyTo` 為 `null`。有引用時包含原訊息的 `id`、`userId`、`nickname`、`content` 和 `editVersion`。原訊息刪除後，引用保留 `id`，作者與內容皆為 `null`，版本為 0。
 
                         ### JavaScript 範例
 
@@ -57,6 +60,7 @@ public static class ApiDocumentation
                           .build()
 
                         connection.on('MessageReceived', message => console.log(message))
+                        connection.on('MessageEdited', edit => console.log(edit))
                         connection.on('MessageDeleted', messageId => console.log(messageId))
 
                         await connection.start()

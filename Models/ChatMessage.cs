@@ -22,6 +22,9 @@ public sealed class ChatMessage
     /// <summary>刪除後保留 Id 供引用辨識，原文會同時清空。</summary>
     public bool IsDeleted { get; init; }
 
+    /// <summary>新訊息為 0，每次編輯遞增，用來比較同一則訊息的新舊版本。</summary>
+    public int EditVersion { get; init; }
+
     /// <summary>伺服器記錄的 UTC 發送時間。</summary>
     public DateTime CreatedAtUtc { get; init; }
 }

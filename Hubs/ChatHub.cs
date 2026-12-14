@@ -71,13 +71,47 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
                 message.ReplyToMessage.Id,
                 message.ReplyToMessage.IsDeleted ? null : message.ReplyToMessage.UserId,
                 message.ReplyToMessage.IsDeleted ? null : message.ReplyToMessage.Author.Nickname,
-                message.ReplyToMessage.IsDeleted ? null : message.ReplyToMessage.Content));
+                message.ReplyToMessage.IsDeleted ? null : message.ReplyToMessage.Content,
+                message.ReplyToMessage.IsDeleted ? 0 : message.ReplyToMessage.EditVersion),
+            message.EditVersion);
 
     /// <summary>傳送一般聊天訊息。</summary>
     public Task SendMessage(string content) => SaveAndBroadcastAsync(content, null);
 
     /// <summary>回覆聊天室內已存在的訊息。</summary>
     public Task SendReply(string content, long replyToMessageId) => SaveAndBroadcastAsync(content, replyToMessageId);
+
+    /// <summary>只更新自己的可見訊息，並廣播目前的內容版本。</summary>
+    public async Task EditMessage(long messageId, string content)
+    {
+        string text = ValidateContent(content);
+        if (Context.User is null || !Context.User.TryGetUserId(out int userId))
+        {
+            throw new HubException("請先登入再編輯訊息。");
+        }
+
+        int updated = await VisibleMessages()
+            .Where(message => message.Id == messageId && message.UserId == userId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(message => message.Content, text)
+                .SetProperty(message => message.EditVersion, message => message.EditVersion + 1),
+                Context.ConnectionAborted);
+        if (updated == 0)
+        {
+            throw new HubException("找不到可編輯的訊息。");
+        }
+
+        // 另一分頁可能已接著編輯或刪除；廣播查到的版本，前端只接受更新的版本。
+        ChatMessageEdit? edit = await VisibleMessages().Where(message => message.Id == messageId)
+            .Select(ToEdit).SingleOrDefaultAsync();
+        if (edit is not null)
+        {
+            await Clients.Group(Lobby).SendAsync("MessageEdited", edit);
+        }
+    }
+
+    private static readonly Expression<Func<ChatMessage, ChatMessageEdit>> ToEdit =
+        message => new ChatMessageEdit(message.Id, message.Content, message.EditVersion);
 
     /// <summary>刪除自己的訊息，再通知仍在線的聊天室。</summary>
     public async Task DeleteMessage(long messageId)
@@ -106,27 +140,48 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
     /// <summary>重連時確認已載入的訊息或引用原文是否還存在。</summary>
     public async Task<long[]> GetMissingMessageIds(long[]? messageIds)
     {
+        long[] ids = ValidateMessageIds(messageIds);
+        List<long> existing = await VisibleMessages().Where(message => ids.Contains(message.Id))
+            .Select(message => message.Id).ToListAsync(Context.ConnectionAborted);
+        return ids.Except(existing).ToArray();
+    }
+
+    /// <summary>用同一批查詢核對刪除與編輯，包含只在引用中出現的原訊息。</summary>
+    public async Task<ChatMessageChanges> GetMessageChanges(long[]? messageIds)
+    {
+        long[] ids = ValidateMessageIds(messageIds);
+        var current = await VisibleMessages().Where(message => ids.Contains(message.Id))
+            .Select(message => new { message.Id, message.EditVersion, Content = message.EditVersion > 0 ? message.Content : "" })
+            .ToListAsync(Context.ConnectionAborted);
+        return new ChatMessageChanges(
+            ids.Except(current.Select(message => message.Id)).ToArray(),
+            current.Where(message => message.EditVersion > 0)
+                .Select(message => new ChatMessageEdit(message.Id, message.Content, message.EditVersion)).ToArray());
+    }
+
+    private static long[] ValidateMessageIds(long[]? messageIds)
+    {
         if (messageIds is null || messageIds.Length is < 1 or > 50 || messageIds.Any(id => id <= 0))
         {
             throw new HubException("請提供 1 到 50 個有效的訊息 Id。");
         }
 
-        // 只查這一批的 Id，再用差集找出畫面需要移除的訊息。
-        List<long> existingIds = await VisibleMessages()
-            .Where(message => messageIds.Contains(message.Id))
-            .Select(message => message.Id)
-            .ToListAsync(Context.ConnectionAborted);
-        return messageIds.Except(existingIds).ToArray();
+        return messageIds;
     }
 
-    private async Task SaveAndBroadcastAsync(string content, long? replyToMessageId)
+    private static string ValidateContent(string? content)
     {
         string text = content?.Trim() ?? "";
         if (text.Length is < 1 or > 500)
         {
             throw new HubException("訊息必須介於 1 到 500 個字元。");
         }
+        return text;
+    }
 
+    private async Task SaveAndBroadcastAsync(string content, long? replyToMessageId)
+    {
+        string text = ValidateContent(content);
         if (Context.User is null || !Context.User.TryGetUserId(out int userId))
         {
             throw new HubException("請先登入再傳送訊息。");

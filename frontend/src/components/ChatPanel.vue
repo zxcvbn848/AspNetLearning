@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { HubConnectionBuilder, HubConnectionState, type HubConnection } from '@microsoft/signalr'
 import { getRealtimeAccessToken } from '../services/apiClient'
 import { getCurrentUser } from '../services/authApi'
-import { filterDeletedChatMessages, loadChatGap, syncChatDeletions, type ChatMessage, type ChatMessagePreview } from '../services/chatHistory'
+import {
+  applyChatEdits, filterDeletedChatMessages, loadChatGap, rememberChatEdit, syncChatChanges,
+  type ChatMessage, type ChatMessageChanges, type ChatMessageEdit,
+} from '../services/chatHistory'
 import { useChatReadingState } from '../composables/useChatReadingState'
 
 const messages = ref<ChatMessage[]>([])
 const draft = ref('')
-const replyTarget = ref<ChatMessagePreview | null>(null)
+const replyTargetId = ref<number | null>(null)
+const replyTarget = computed(() => messages.value.find(message => message.id === replyTargetId.value))
 const draftInput = ref<HTMLInputElement | null>(null)
 const status = ref<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('disconnected')
 const errorMessage = ref('')
@@ -16,11 +20,15 @@ const sending = ref(false)
 const currentUserId = ref<number | null>(null)
 const deleteTargetId = ref<number | null>(null)
 const deleting = ref(false)
+const editTargetId = ref<number | null>(null)
+const editDraft = ref('')
+const editing = ref(false)
 const loadingOlder = ref(false)
 const hasMore = ref(false)
 const messageList = ref<HTMLElement | null>(null)
 const { isAtLatest, unreadCount, updatePosition, recordNewMessages, forgetMessage } = useChatReadingState()
 const deletedIds = new Set<number>()
+const latestEdits = new Map<number, ChatMessageEdit>()
 let connection: HubConnection | null = null
 let disposed = false
 let historyLoaded = false
@@ -40,12 +48,18 @@ async function addMessages(incoming: ChatMessage[], source: 'new' | 'recent' | '
   const atBottom = isAtLatest.value
   const byId = new Map(messages.value.map(message => [message.id, message]))
   const visible = filterDeletedChatMessages(incoming, deletedIds)
+  for (const { id, content, editVersion, replyTo } of visible) {
+    rememberChatEdit(latestEdits, { id, content, editVersion })
+    if (replyTo?.content != null) {
+      rememberChatEdit(latestEdits, { id: replyTo.id, content: replyTo.content, editVersion: replyTo.editVersion })
+    }
+  }
   // 補收與廣播可能收到同一則訊息，沿用清單中的 Id 去重。
   if (source === 'new') {
     recordNewMessages(visible.map(message => message.id), byId)
   }
   for (const message of visible) byId.set(message.id, message)
-  messages.value = [...byId.values()].sort((a, b) => a.id - b.id)
+  messages.value = applyChatEdits([...byId.values()].sort((a, b) => a.id - b.id), latestEdits)
   await nextTick()
   if (!list) return
   // 往前補資料時保留閱讀位置；閱讀舊訊息時收到廣播也不強制捲到底。
@@ -59,12 +73,46 @@ function removeMessages(ids: number[]): void {
   if (missing.length === 0) return
   for (const id of missing) {
     deletedIds.add(id)
+    latestEdits.delete(id)
     forgetMessage(id)
   }
   messages.value = filterDeletedChatMessages(messages.value, deletedIds)
-  if (replyTarget.value && deletedIds.has(replyTarget.value.id)) replyTarget.value = null
+  if (replyTargetId.value !== null && deletedIds.has(replyTargetId.value)) replyTargetId.value = null
   if (deleteTargetId.value !== null && deletedIds.has(deleteTargetId.value)) deleteTargetId.value = null
+  if (editTargetId.value !== null && deletedIds.has(editTargetId.value)) editTargetId.value = null
   void nextTick(onMessageScroll)
+}
+
+function applyEdits(edits: ChatMessageEdit[]): void {
+  if (edits.length === 0) return
+  for (const edit of edits) {
+    if (!deletedIds.has(edit.id)) rememberChatEdit(latestEdits, edit)
+  }
+  messages.value = applyChatEdits(messages.value, latestEdits)
+  void nextTick(onMessageScroll)
+}
+
+function startEdit(message: ChatMessage): void {
+  editTargetId.value = message.id
+  editDraft.value = message.content
+  deleteTargetId.value = null
+  errorMessage.value = ''
+}
+
+async function saveEdit(id: number): Promise<void> {
+  const text = editDraft.value.trim()
+  if (editing.value || editTargetId.value !== id || !text || text.length > 500 ||
+      connection?.state !== HubConnectionState.Connected) return
+  editing.value = true
+  errorMessage.value = ''
+  try {
+    await connection.invoke('EditMessage', id, text)
+    editTargetId.value = null
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '訊息編輯失敗。'
+  } finally {
+    editing.value = false
+  }
 }
 
 async function loadCurrentUserId(): Promise<void> {
@@ -109,7 +157,7 @@ function rememberCatchUpStart(): void {
   if (historyLoaded) catchUpAfter ??= messages.value.at(-1)?.id ?? 0
 }
 
-/** 初次讀取最新 50 則，重連時分批補收並核對刪除。 */
+/** 初次讀取最新 50 則，重連時分批補收並核對刪除及編輯。 */
 async function loadHistory(hub: HubConnection): Promise<void> {
   const version = ++historyVersion
   const isCurrent = () => !disposed && connection === hub && historyVersion === version
@@ -129,8 +177,11 @@ async function loadHistory(hub: HubConnection): Promise<void> {
       (cursor, throughId) => hub.invoke<ChatMessage[]>('GetNewerMessages', cursor, throughId),
       page => addMessages(page, 'new'), isCurrent)
     if (!isCurrent()) return
-    await syncChatDeletions(messages.value,
-      ids => hub.invoke<number[]>('GetMissingMessageIds', ids), removeMessages, isCurrent)
+    await syncChatChanges(messages.value, ids => hub.invoke<ChatMessageChanges>('GetMessageChanges', ids),
+      ({ missingIds, edits }) => {
+        removeMessages(missingIds)
+        applyEdits(edits)
+      }, isCurrent)
     if (isCurrent()) catchUpAfter = null
   } catch {
     if (!isCurrent()) return
@@ -174,6 +225,7 @@ async function connect(): Promise<void> {
   connection = hub
   hub.on('MessageReceived', (message: ChatMessage) => { void addMessages([message], 'new') })
   hub.on('MessageDeleted', (id: number) => { removeMessages([id]) })
+  hub.on('MessageEdited', (edit: ChatMessageEdit) => { applyEdits([edit]) })
   hub.onreconnecting(() => {
     rememberCatchUpStart()
     status.value = 'reconnecting'
@@ -203,8 +255,8 @@ async function connect(): Promise<void> {
   }
 }
 
-function selectReply(message: ChatMessagePreview): void {
-  replyTarget.value = message
+function selectReply(message: ChatMessage): void {
+  replyTargetId.value = message.id
   draftInput.value?.focus()
 }
 
@@ -221,7 +273,7 @@ async function sendMessage(): Promise<void> {
       await connection.invoke('SendMessage', text)
     }
     draft.value = ''
-    replyTarget.value = null
+    replyTargetId.value = null
   } catch (error) {
     const message = error instanceof Error ? error.message : '訊息傳送失敗。'
     errorMessage.value = message.endsWith('CHAT_RATE_LIMIT') ? '傳送太頻繁，請稍後再試。' : message
@@ -263,6 +315,7 @@ onBeforeUnmount(() => {
             <span v-if="message.userId === currentUserId" class="chat-self-badge">你</span>
           </strong>
           <time :datetime="message.createdAtUtc">{{ new Date(message.createdAtUtc).toLocaleString('zh-TW') }}</time>
+          <span v-if="message.editVersion > 0">已編輯</span>
         </div>
         <blockquote v-if="message.replyTo" class="chat-quote">
           <p v-if="message.replyTo.content === null">原訊息已刪除</p>
@@ -271,10 +324,19 @@ onBeforeUnmount(() => {
             <p>{{ message.replyTo.content }}</p>
           </template>
         </blockquote>
-        <p>{{ message.content }}</p>
+        <form v-if="editTargetId === message.id" class="chat-edit-form" @submit.prevent="saveEdit(message.id)">
+          <input v-model="editDraft" aria-label="編輯訊息" maxlength="500" :readonly="editing">
+          <button type="submit" class="secondary-button chat-reply-button"
+            :disabled="status !== 'connected' || editing || !editDraft.trim()">儲存編輯</button>
+          <button type="button" class="secondary-button chat-reply-button"
+            :disabled="editing" @click="editTargetId = null">取消編輯</button>
+        </form>
+        <p v-else>{{ message.content }}</p>
         <button type="button" class="secondary-button chat-reply-button"
           :disabled="status !== 'connected' || sending" @click="selectReply(message)">回覆</button>
-        <template v-if="message.userId === currentUserId">
+        <template v-if="message.userId === currentUserId && editTargetId !== message.id">
+          <button type="button" class="secondary-button chat-reply-button"
+            :disabled="status !== 'connected' || editing || deleting" @click="startEdit(message)">編輯</button>
           <button v-if="deleteTargetId !== message.id" type="button" class="secondary-button chat-reply-button"
             :disabled="status !== 'connected' || deleting" @click="deleteTargetId = message.id">刪除</button>
           <template v-else>
@@ -297,7 +359,7 @@ onBeforeUnmount(() => {
       <div v-if="replyTarget" class="chat-quote">
         <strong>回覆 {{ replyTarget.nickname || `會員 #${replyTarget.userId}` }}</strong>
         <p>{{ replyTarget.content }}</p>
-        <button type="button" class="secondary-button chat-reply-button" :disabled="sending" @click="replyTarget = null">取消回覆</button>
+        <button type="button" class="secondary-button chat-reply-button" :disabled="sending" @click="replyTargetId = null">取消回覆</button>
       </div>
       <div class="input-row">
         <input id="chat-draft" ref="draftInput" v-model="draft" maxlength="500" autocomplete="off" placeholder="輸入訊息（最多 500 字）" :disabled="status !== 'connected'" :readonly="sending">
@@ -338,7 +400,8 @@ onBeforeUnmount(() => {
 .chat-form { display: grid; gap: 10px; margin-top: 20px; }
 .chat-form label { font-weight: 700; }
 .chat-form .input-row { display: flex; gap: 10px; }
-.chat-form input { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: var(--field); }
+.chat-form input, .chat-edit-form input { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: var(--field); }
+.chat-edit-form input { display: block; width: 100%; margin-top: 8px; }
 .chat-form button { padding: 10px 18px; color: var(--button-text); background: var(--button-background); }
 .chat-error { min-height: 1.4em; margin: 0; color: var(--danger); }
 @media (max-width: 600px) { .chat-form .input-row { flex-direction: column; } }

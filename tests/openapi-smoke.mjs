@@ -8,8 +8,8 @@ const document = await documentResponse.json()
 
 assert.equal(document.info.title, 'AspNetLearning API')
 assert.match(document.info.description, /## 聊天室 SignalR Hub/)
-for (const name of ['GetRecentMessages', 'GetOlderMessages', 'GetNewerMessages', 'GetMissingMessageIds',
-  'SendMessage', 'SendReply', 'DeleteMessage', 'MessageReceived', 'MessageDeleted']) {
+for (const name of ['GetRecentMessages', 'GetOlderMessages', 'GetNewerMessages', 'GetMissingMessageIds', 'GetMessageChanges',
+  'SendMessage', 'SendReply', 'EditMessage', 'DeleteMessage', 'MessageReceived', 'MessageEdited', 'MessageDeleted']) {
   assert.ok(document.info.description.includes(`\`${name}`), `缺少聊天室文件項目 ${name}`)
 }
 assert.ok(document.components.securitySchemes.Bearer)
