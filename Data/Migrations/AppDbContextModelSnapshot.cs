@@ -61,6 +61,27 @@ namespace AspNetLearning.Data.Migrations
                     b.ToTable("chat_messages", (string)null);
                 });
 
+            modelBuilder.Entity("AspNetLearning.Models.ChatMessageRevision", b =>
+                {
+                    b.Property<long>("MessageId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("ReplacedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("MessageId", "Version");
+
+                    b.ToTable("chat_message_revisions", (string)null);
+                });
+
             modelBuilder.Entity("AspNetLearning.Models.RefreshToken", b =>
                 {
                     b.Property<int>("Id")
@@ -186,6 +207,15 @@ namespace AspNetLearning.Data.Migrations
                     b.Navigation("Author");
 
                     b.Navigation("ReplyToMessage");
+                });
+
+            modelBuilder.Entity("AspNetLearning.Models.ChatMessageRevision", b =>
+                {
+                    b.HasOne("AspNetLearning.Models.ChatMessage", null)
+                        .WithMany()
+                        .HasForeignKey("MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AspNetLearning.Models.RefreshToken", b =>

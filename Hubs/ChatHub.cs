@@ -90,28 +90,78 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
             throw new HubException("請先登入再編輯訊息。");
         }
 
-        int updated = await VisibleMessages()
-            .Where(message => message.Id == messageId && message.UserId == userId)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(message => message.Content, text)
-                .SetProperty(message => message.EditVersion, message => message.EditVersion + 1),
-                Context.ConnectionAborted);
-        if (updated == 0)
+        var cancellationToken = Context.ConnectionAborted;
+        var ownedMessage = VisibleMessages().Where(message => message.Id == messageId && message.UserId == userId);
+        ChatMessageEdit? previous = await ownedMessage.Select(ToEdit).SingleOrDefaultAsync(cancellationToken);
+        if (previous is null)
         {
             throw new HubException("找不到可編輯的訊息。");
         }
 
-        // 另一分頁可能已接著編輯或刪除；廣播查到的版本，前端只接受更新的版本。
-        ChatMessageEdit? edit = await VisibleMessages().Where(message => message.Id == messageId)
-            .Select(ToEdit).SingleOrDefaultAsync();
-        if (edit is not null)
+        int nextVersion = previous.EditVersion + 1;
+        var revision = new ChatMessageRevision
         {
-            await Clients.Group(Lobby).SendAsync("MessageEdited", edit);
-        }
+            MessageId = messageId,
+            Version = previous.EditVersion,
+            Content = previous.Content,
+            ReplacedAtUtc = DateTime.UtcNow
+        };
+        // 開啟的 Npgsql 重試策略需要把整筆交易當成一個可重試操作。
+        await dbContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+            // 版本與刪除狀態都要再次比對，避免存入剛被另一分頁改掉的舊版本。
+            int updated = await ownedMessage.Where(message => message.EditVersion == previous.EditVersion)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(message => message.Content, text)
+                    .SetProperty(message => message.EditVersion, nextVersion), cancellationToken);
+            if (updated == 0)
+            {
+                throw new HubException("訊息已更新或刪除，請確認後再試。");
+            }
+
+            dbContext.ChatMessageRevisions.Add(revision);
+            try
+            {
+                await dbContext.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            finally
+            {
+                dbContext.Entry(revision).State = EntityState.Detached;
+            }
+        });
+
+        await Clients.Group(Lobby).SendAsync("MessageEdited", new ChatMessageEdit(messageId, text, nextVersion));
     }
 
     private static readonly Expression<Func<ChatMessage, ChatMessageEdit>> ToEdit =
         message => new ChatMessageEdit(message.Id, message.Content, message.EditVersion);
+
+    /// <summary>只有作者可分頁查看未刪除訊息的編輯歷史。</summary>
+    public async Task<ChatMessageHistoryPage> GetMessageEditHistory(long messageId, int? beforeVersion)
+    {
+        if (messageId <= 0 || beforeVersion is <= 0)
+        {
+            throw new HubException("編輯歷史游標不正確。");
+        }
+        if (Context.User is null || !Context.User.TryGetUserId(out int userId))
+        {
+            throw new HubException("請先登入再查看編輯歷史。");
+        }
+
+        const int pageSize = 20;
+        var revisions = await (
+            from revision in dbContext.ChatMessageRevisions
+            join message in VisibleMessages() on revision.MessageId equals message.Id
+            where message.Id == messageId && message.UserId == userId &&
+                (beforeVersion == null || revision.Version < beforeVersion)
+            orderby revision.Version descending
+            select new ChatMessageRevisionResponse(revision.Version, revision.Content, revision.ReplacedAtUtc))
+            .Take(pageSize + 1).ToListAsync(Context.ConnectionAborted);
+        var page = revisions.Take(pageSize).ToArray();
+        return new ChatMessageHistoryPage(page, revisions.Count > pageSize ? page[^1].Version : null);
+    }
 
     /// <summary>刪除自己的訊息，再通知仍在線的聊天室。</summary>
     public async Task DeleteMessage(long messageId)
@@ -121,18 +171,27 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
             throw new HubException("請先登入再刪除訊息。");
         }
 
-        // 同一條 UPDATE 檢查擁有權、隱藏訊息並清空原文，保留引用所需的 Id。
-        int deleted = await dbContext.ChatMessages
-            .Where(message => message.Id == messageId && message.UserId == userId && !message.IsDeleted)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(message => message.IsDeleted, true)
-                .SetProperty(message => message.Content, "")
-                .SetProperty(message => message.ReplyToMessageId, (long?)null),
-                Context.ConnectionAborted);
-        if (deleted == 0)
+        var cancellationToken = Context.ConnectionAborted;
+        await dbContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            throw new HubException("找不到可刪除的訊息。");
-        }
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+            // 先鎖定並隱藏原訊息，再在同一筆交易清除歷史。
+            int deleted = await dbContext.ChatMessages
+                .Where(message => message.Id == messageId && message.UserId == userId && !message.IsDeleted)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(message => message.IsDeleted, true)
+                    .SetProperty(message => message.Content, "")
+                    .SetProperty(message => message.ReplyToMessageId, (long?)null),
+                    cancellationToken);
+            if (deleted == 0)
+            {
+                throw new HubException("找不到可刪除的訊息。");
+            }
+
+            await dbContext.ChatMessageRevisions.Where(revision => revision.MessageId == messageId)
+                .ExecuteDeleteAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        });
 
         await Clients.Group(Lobby).SendAsync("MessageDeleted", messageId);
     }

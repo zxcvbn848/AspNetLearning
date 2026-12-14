@@ -212,6 +212,16 @@ try {
   await Promise.all([waitFor(firstEdits, 2), waitFor(secondEdits, 2)])
   assert.deepEqual(firstEdits, [edit, visibleEdit])
   assert.deepEqual(secondEdits, [edit, visibleEdit])
+  const editHistory = await first.invoke('GetMessageEditHistory', original.id, null)
+  assert.equal(editHistory.nextBeforeVersion, null)
+  assert.equal(editHistory.revisions.length, 1)
+  assert.equal(editHistory.revisions[0].version, 0)
+  assert.equal(editHistory.revisions[0].content, text.trim())
+  assert.ok(Number.isFinite(Date.parse(editHistory.revisions[0].replacedAtUtc)))
+  assert.deepEqual(await second.invoke('GetMessageEditHistory', original.id, null), {
+    revisions: [], nextBeforeVersion: null,
+  })
+  await assert.rejects(first.invoke('GetMessageEditHistory', original.id, 0), /編輯歷史游標不正確/)
   assert.deepEqual(offlineEdits, [])
   await offline.start()
   try {
@@ -228,12 +238,28 @@ try {
     await offline.stop()
   }
 
+  // 共留下 21 筆舊版本，驗證下一頁的游標不會重複第一頁最後一筆。
+  for (let version = 2; version <= 21; version++) {
+    await first.invoke('EditMessage', visible.id, `版本 ${version}`)
+  }
+  const page = await first.invoke('GetMessageEditHistory', visible.id, null)
+  assert.deepEqual(page.revisions.map(revision => revision.version), Array.from({ length: 20 }, (_, index) => 20 - index))
+  assert.equal(page.revisions.at(-1).content, visibleEdit.content)
+  assert.equal(page.nextBeforeVersion, 1)
+  const lastPage = await first.invoke('GetMessageEditHistory', visible.id, page.nextBeforeVersion)
+  assert.deepEqual(lastPage.revisions.map(({ version, content }) => ({ version, content })),
+    [{ version: 0, content: visible.content }])
+  assert.equal(lastPage.nextBeforeVersion, null)
+
   await assert.rejects(second.invoke('DeleteMessage', original.id), /找不到可刪除的訊息/)
   await first.invoke('DeleteMessage', original.id)
   await Promise.all([waitFor(firstDeleted, 1), waitFor(secondDeleted, 1)])
   await assert.rejects(first.invoke('DeleteMessage', original.id), /找不到可刪除的訊息/)
   await assert.rejects(second.invoke('SendReply', '已刪除的原訊息', original.id), /找不到要回覆的訊息/)
   await assert.rejects(first.invoke('EditMessage', original.id, '已刪除的原訊息'), /找不到可編輯的訊息/)
+  assert.deepEqual(await first.invoke('GetMessageEditHistory', original.id, null), {
+    revisions: [], nextBeforeVersion: null,
+  })
 
   const deletedQuote = { id: original.id, userId: null, nickname: null, content: null, editVersion: 0 }
   const afterDeletion = await second.invoke('GetNewerMessages', original.id - 1, firstReceived[1].id)
