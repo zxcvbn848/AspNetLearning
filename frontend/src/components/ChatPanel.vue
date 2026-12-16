@@ -20,6 +20,8 @@ interface ChatHistoryPage {
   nextBeforeVersion: number | null
 }
 
+const props = defineProps<{ room: string }>()
+
 const messages = ref<ChatMessage[]>([])
 const draft = ref('')
 const replyTargetId = ref<number | null>(null)
@@ -273,7 +275,7 @@ async function connect(): Promise<void> {
   await connection?.stop()
 
   const hub = new HubConnectionBuilder()
-    .withUrl('/hubs/chat', { accessTokenFactory: getRealtimeAccessToken })
+    .withUrl(`/hubs/chat?room=${encodeURIComponent(props.room)}`, { accessTokenFactory: getRealtimeAccessToken })
     .withAutomaticReconnect()
     .build()
   connection = hub

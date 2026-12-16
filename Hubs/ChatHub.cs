@@ -10,16 +10,27 @@ using System.Linq.Expressions;
 
 namespace AspNetLearning.Hubs;
 
-/// <summary>登入會員共用的公開聊天室。</summary>
+/// <summary>登入會員共用的公開聊天室，每條連線對應一個房間。</summary>
 [Authorize]
 public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter) : Hub
 {
     private const string Lobby = "lobby";
+    private const string Tech = "tech";
+    private static readonly object RoomKey = new();
+    private string Room => (string)Context.Items[RoomKey]!;
 
-    /// <summary>連線後加入公開大廳；斷線時 SignalR 會自動移除群組成員。</summary>
+    /// <summary>連線後加入指定房間；斷線時 SignalR 會自動移除群組成員。</summary>
     public override async Task OnConnectedAsync()
     {
-        await Groups.AddToGroupAsync(Context.ConnectionId, Lobby);
+        string? requestedRoom = Context.GetHttpContext()?.Request.Query["room"].ToString();
+        string room = requestedRoom switch
+        {
+            null or "" or Lobby => Lobby,
+            Tech => Tech,
+            _ => throw new HubException("找不到指定的聊天室。")
+        };
+        Context.Items[RoomKey] = room;
+        await Groups.AddToGroupAsync(Context.ConnectionId, room);
         await base.OnConnectedAsync();
     }
 
@@ -59,15 +70,18 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
         return recent;
     }
 
-    // 主訊息清單排除刪除紀錄，引用仍能從同一筆紀錄辨識刪除狀態。
-    private IQueryable<ChatMessage> VisibleMessages() => dbContext.ChatMessages.AsNoTracking()
-        .Where(message => !message.IsDeleted);
+    // 讀取、編輯及刪除共用房間條件；群組只負責廣播範圍。
+    private IQueryable<ChatMessage> VisibleMessages()
+    {
+        string room = Room;
+        return dbContext.ChatMessages.AsNoTracking().Where(message => message.Room == room && !message.IsDeleted);
+    }
 
     // 查歷史、重連補收與即時廣播共用這份格式，引用不必另外向前端查詢。
     private static readonly Expression<Func<ChatMessage, ChatMessageResponse>> ToResponse =
         message => new ChatMessageResponse(
             message.Id, message.UserId, message.Author.Nickname, message.Content, message.CreatedAtUtc,
-            message.ReplyToMessage == null ? null : new ChatReplyPreview(
+            message.ReplyToMessage == null || message.ReplyToMessage.Room != message.Room ? null : new ChatReplyPreview(
                 message.ReplyToMessage.Id,
                 message.ReplyToMessage.IsDeleted ? null : message.ReplyToMessage.UserId,
                 message.ReplyToMessage.IsDeleted ? null : message.ReplyToMessage.Author.Nickname,
@@ -132,7 +146,7 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
             }
         });
 
-        await Clients.Group(Lobby).SendAsync("MessageEdited", new ChatMessageEdit(messageId, text, nextVersion));
+        await Clients.Group(Room).SendAsync("MessageEdited", new ChatMessageEdit(messageId, text, nextVersion));
     }
 
     private static readonly Expression<Func<ChatMessage, ChatMessageEdit>> ToEdit =
@@ -176,8 +190,8 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
         {
             await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
             // 先鎖定並隱藏原訊息，再在同一筆交易清除歷史。
-            int deleted = await dbContext.ChatMessages
-                .Where(message => message.Id == messageId && message.UserId == userId && !message.IsDeleted)
+            int deleted = await VisibleMessages()
+                .Where(message => message.Id == messageId && message.UserId == userId)
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(message => message.IsDeleted, true)
                     .SetProperty(message => message.Content, "")
@@ -193,7 +207,7 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
             await transaction.CommitAsync(cancellationToken);
         });
 
-        await Clients.Group(Lobby).SendAsync("MessageDeleted", messageId);
+        await Clients.Group(Room).SendAsync("MessageDeleted", messageId);
     }
 
     /// <summary>重連時確認已載入的訊息或引用原文是否還存在。</summary>
@@ -259,6 +273,7 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
 
         var message = new ChatMessage
         {
+            Room = Room,
             UserId = userId,
             ReplyToMessageId = replyToMessageId,
             Content = text,
@@ -270,7 +285,7 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
             .Where(saved => saved.Id == message.Id).Select(ToResponse).SingleOrDefaultAsync();
         if (response is not null)
         {
-            await Clients.Group(Lobby).SendAsync("MessageReceived", response);
+            await Clients.Group(Room).SendAsync("MessageReceived", response);
         }
     }
 }

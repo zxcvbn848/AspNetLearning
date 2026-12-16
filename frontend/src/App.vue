@@ -6,7 +6,7 @@ import ErrorHandlingPanel from './components/ErrorHandlingPanel.vue'
 import LoginForm from './components/LoginForm.vue'
 import RegisterForm from './components/RegisterForm.vue'
 import TodoListItem from './components/TodoListItem.vue'
-import ChatPanel from './components/ChatPanel.vue'
+import ChatRooms from './components/ChatRooms.vue'
 import { logoutUser } from './services/authApi'
 import { authUnauthorizedEvent } from './services/apiClient'
 import { createTodoItem, deleteTodoItem, getTodoItems, updateTodoItem } from './services/todoApi'
@@ -443,7 +443,7 @@ onBeforeUnmount(() => {
           </section>
         </section>
 
-        <ChatPanel v-else-if="activePage === 'chat' && hasAccessToken" />
+        <ChatRooms v-else-if="activePage === 'chat' && hasAccessToken" />
         <section v-else-if="activePage === 'chat'" class="empty-page">
           <h2>公開聊天室</h2>
           <p>請先到會員頁登入，再進入聊天室。</p>
