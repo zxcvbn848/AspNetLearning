@@ -47,6 +47,11 @@ namespace AspNetLearning.Data.Migrations
                     b.Property<long?>("ReplyToMessageId")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("Room")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
                     b.Property<int>("UserId")
                         .HasColumnType("integer");
 
@@ -57,6 +62,8 @@ namespace AspNetLearning.Data.Migrations
                     b.HasIndex("ReplyToMessageId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("Room", "Id");
 
                     b.ToTable("chat_messages", (string)null);
                 });

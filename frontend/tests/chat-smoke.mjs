@@ -20,8 +20,10 @@ async function register(email, nickname) {
   return (await login.json()).accessToken
 }
 
-function connect(token, received) {
-  const hub = new HubConnectionBuilder().withUrl(`${baseUrl}/hubs/chat`, {
+function connect(token, received, room) {
+  const url = new URL('/hubs/chat', baseUrl)
+  if (room) url.searchParams.set('room', room)
+  const hub = new HubConnectionBuilder().withUrl(url.href, {
     accessTokenFactory: () => token,
   }).build()
   hub.on('MessageReceived', message => received.push(message))
@@ -296,7 +298,81 @@ try {
   } finally {
     await offline.stop()
   }
-  console.log('PASS: 認證、回覆、分頁、發送限流、編輯與刪除權限，以及重連同步')
+  const lobbyText = `大廳 ${unique}`
+  await first.invoke('SendMessage', lobbyText)
+  const lobbyMessage = (await first.invoke('GetRecentMessages')).find(message => message.content === lobbyText)
+  assert.ok(lobbyMessage)
+  await first.invoke('EditMessage', lobbyMessage.id, lobbyText + ' 已編輯')
+
+  const techReceived = []
+  const techEdited = []
+  const techDeleted = []
+  const tech = connect(firstToken, techReceived, 'tech')
+  tech.on('MessageEdited', edit => techEdited.push(edit))
+  tech.on('MessageDeleted', id => techDeleted.push(id))
+  await tech.start()
+  try {
+    // 同一個會員切換房間後也無法對大廳訊息操作。
+    assert.ok(!(await tech.invoke('GetRecentMessages')).some(message => message.id === lobbyMessage.id))
+    assert.deepEqual(await tech.invoke('GetNewerMessages', lobbyMessage.id - 1, lobbyMessage.id), [])
+    assert.deepEqual(await tech.invoke('GetMissingMessageIds', [lobbyMessage.id]), [lobbyMessage.id])
+    assert.deepEqual(await tech.invoke('GetMessageChanges', [lobbyMessage.id]), { missingIds: [lobbyMessage.id], edits: [] })
+    assert.deepEqual(await tech.invoke('GetMessageEditHistory', lobbyMessage.id, null), { revisions: [], nextBeforeVersion: null })
+    await assert.rejects(tech.invoke('SendReply', '跨房間回覆', lobbyMessage.id), /找不到要回覆的訊息/)
+    await assert.rejects(tech.invoke('EditMessage', lobbyMessage.id, '跨房間編輯'), /找不到可編輯的訊息/)
+    await assert.rejects(tech.invoke('DeleteMessage', lobbyMessage.id), /找不到可刪除的訊息/)
+
+    await first.invoke('SendMessage', lobbyText + ' 在線')
+    await first.invoke('EditMessage', lobbyMessage.id, lobbyText + ' 在線編輯')
+    const online = (await first.invoke('GetRecentMessages')).find(message => message.content === lobbyText + ' 在線')
+    assert.ok(online)
+    await first.invoke('DeleteMessage', online.id)
+
+    const techText = `技術討論 ${unique}`
+    await tech.invoke('SendMessage', techText)
+    await waitFor(techReceived, 1)
+    const techMessage = techReceived[0]
+    assert.equal(techMessage.content, techText)
+    assert.ok((await tech.invoke('GetRecentMessages')).some(message => message.id === techMessage.id))
+    assert.ok(!(await first.invoke('GetOlderMessages', techMessage.id + 1)).some(message => message.id === techMessage.id))
+
+    // 讓技術討論的連線離線，大廳各做一次發送、編輯和刪除。
+    await tech.stop()
+    await first.invoke('EditMessage', lobbyMessage.id, lobbyText + ' 第二次編輯')
+    await first.invoke('SendMessage', lobbyText + ' 新訊息')
+    const extra = (await first.invoke('GetRecentMessages')).find(message => message.content === lobbyText + ' 新訊息')
+    assert.ok(extra)
+    await first.invoke('DeleteMessage', extra.id)
+    await tech.start()
+
+    await tech.invoke('EditMessage', techMessage.id, techText + ' 已編輯')
+    await tech.invoke('DeleteMessage', techMessage.id)
+    await Promise.all([waitFor(techEdited, 1), waitFor(techDeleted, 1)])
+    assert.deepEqual(techReceived.map(message => message.id), [techMessage.id])
+    assert.deepEqual(techEdited.map(edit => edit.id), [techMessage.id])
+    assert.deepEqual(techDeleted, [techMessage.id])
+    assert.ok(!firstReceived.some(message => message.id === techMessage.id))
+    assert.ok(!firstEdits.some(edit => edit.id === techMessage.id))
+    assert.ok(!firstDeleted.includes(techMessage.id))
+  } finally {
+    await tech.stop()
+  }
+
+  await second.stop()
+  await second.start()
+  const lobbyHistory = await second.invoke('GetRecentMessages')
+  assert.equal(lobbyHistory.find(message => message.id === lobbyMessage.id)?.content, lobbyText + ' 第二次編輯')
+
+  const unknownRoom = connect(firstToken, [], 'unknown-room')
+  try {
+    await assert.rejects(async () => {
+      await unknownRoom.start()
+      await unknownRoom.invoke('GetRecentMessages')
+    })
+  } finally {
+    await unknownRoom.stop()
+  }
+  console.log('PASS: 認證、回覆、分頁、限流、編輯、刪除、重連及房間隔離')
 } finally {
   await Promise.all([first.stop(), second.stop()])
 }
