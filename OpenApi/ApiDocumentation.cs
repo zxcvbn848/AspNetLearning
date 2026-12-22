@@ -49,6 +49,7 @@ public static class ApiDocumentation
                         - `MessageReceived(message)` 傳回 `id`、`userId`、`nickname`、`content`、`createdAtUtc`、`replyTo` 與 `editVersion`，格式也適用於上述訊息查詢。
                         - `MessageEdited(edit)` 傳回 `id`、`content` 和 `editVersion`，格式也適用於 `GetMessageChanges` 的 `edits`。版本自 0 起算，每次編輯遞增。
                         - `MessageDeleted(messageId)` 傳回已刪除的 Id。回覆正文會保留，引用框顯示「原訊息已刪除」。
+                        - `OnlineCountChanged(snapshot)` 傳回目前房間的 `count` 和 `version`。每位會員在同一房間只計一次，前端依版本採用最新結果。
 
                         只有作者可以讀取已保存的編輯歷史。訊息刪除時會一併清除舊版本。
 
