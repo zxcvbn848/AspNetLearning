@@ -26,6 +26,11 @@ public sealed class AppDbContext : DbContext
     /// <summary>登入工作階段使用的 Refresh Token 雜湊。</summary>
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
+    /// <summary>公開聊天室的訊息紀錄。</summary>
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+
+    public DbSet<ChatMessageRevision> ChatMessageRevisions => Set<ChatMessageRevision>();
+
     /// <summary>
     /// 設定 TodoItem 與 PostgreSQL 資料表的對應規則及初始資料。
     /// </summary>
@@ -79,6 +84,8 @@ public sealed class AppDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(254);
 
+            entity.Property(user => user.Nickname).HasMaxLength(30);
+
             // Unique Index 讓 PostgreSQL 從資料庫層阻止重複 Email。
             entity.HasIndex(user => user.Email)
                 .IsUnique();
@@ -98,6 +105,30 @@ public sealed class AppDbContext : DbContext
             entity.HasIndex(token => token.TokenHash).IsUnique();
             entity.HasIndex(token => token.FamilyId);
             entity.HasOne(token => token.User).WithMany().HasForeignKey(token => token.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ChatMessage>(entity =>
+        {
+            entity.ToTable("chat_messages");
+            entity.HasKey(message => message.Id);
+            entity.Property(message => message.Room).IsRequired().HasMaxLength(24);
+            entity.HasIndex(message => new { message.Room, message.Id });
+            entity.Property(message => message.Content).IsRequired().HasMaxLength(500);
+            entity.Property(message => message.CreatedAtUtc).IsRequired();
+            entity.HasOne(message => message.Author).WithMany().HasForeignKey(message => message.UserId).OnDelete(DeleteBehavior.Cascade);
+            // 原訊息刪除時清空引用，保留其他會員的回覆。
+            entity.HasOne(message => message.ReplyToMessage).WithMany()
+                .HasForeignKey(message => message.ReplyToMessageId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(message => message.CreatedAtUtc);
+        });
+
+        modelBuilder.Entity<ChatMessageRevision>(entity =>
+        {
+            entity.ToTable("chat_message_revisions");
+            entity.HasKey(revision => new { revision.MessageId, revision.Version });
+            entity.Property(revision => revision.Content).IsRequired().HasMaxLength(500);
+            entity.HasOne<ChatMessage>().WithMany().HasForeignKey(revision => revision.MessageId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

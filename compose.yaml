@@ -1,6 +1,9 @@
 services:
   app:
-    image: mcr.microsoft.com/dotnet/sdk:10.0
+    image: aspnetlearning-app:local
+    build:
+      context: ./docker
+      dockerfile: app.Dockerfile
     working_dir: /app
     command: dotnet watch run --non-interactive --no-launch-profile
     ports:
@@ -15,6 +18,8 @@ services:
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=aspnetlearning;Username=aspnetlearning;Password=${POSTGRES_PASSWORD:-aspnetlearning}
       # 本機學習用 JWT 金鑰；正式部署必須以環境變數提供不同的強隨機金鑰。
       Jwt__Key: ${JWT_KEY:-aspnetlearning-local-development-jwt-key-change-me}
+      # 同一個 Compose 變數控制後端 Hub 與前端連線，預設啟用。
+      Features__TodoRealtime: ${TODO_REALTIME_ENABLED:-true}
     depends_on:
       db:
         # 等 PostgreSQL 通過健康檢查後才啟動網站，避免應用程式連線過早。
@@ -22,7 +27,10 @@ services:
 
   db:
     # 使用 PostgreSQL 18 的輕量 Alpine Linux 映像。
-    image: postgres:18-alpine
+    image: aspnetlearning-db:local
+    build:
+      context: ./docker
+      dockerfile: db.Dockerfile
     ports:
       # 只開放給這台 Mac，讓 DataGrip 可連線且不暴露給區域網路。
       - "127.0.0.1:9181:5432"
@@ -42,9 +50,12 @@ services:
 
   frontend:
     # 使用 Node.js 22 執行 Vue 3 + TypeScript 的 Vite 開發伺服器。
-    image: node:22-alpine
+    image: aspnetlearning-frontend:local
+    build:
+      context: ./docker
+      dockerfile: frontend.Dockerfile
     working_dir: /frontend
-    command: sh -c "npm install && npm run dev"
+    command: sh -c "npm ci && npm run dev"
     ports:
       # 前端使用 8181，後端 API 保持 8180。
       - "127.0.0.1:8181:5173"
@@ -52,6 +63,8 @@ services:
       - ./frontend:/frontend
       # node_modules 放在 Docker Volume，避免寫入 Mac 專案目錄。
       - frontend_node_modules:/frontend/node_modules
+    environment:
+      VITE_TODO_REALTIME_ENABLED: ${TODO_REALTIME_ENABLED:-true}
     depends_on:
       - app
 

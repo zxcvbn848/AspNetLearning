@@ -1,27 +1,26 @@
 // 匯入 AppDbContext 所在的命名空間。
 using AspNetLearning.Data;
 
-// 匯入讀取 JWT 會員 Id 的 Extension Method。
-using AspNetLearning.Extensions;
+// 匯入 JWT 驗證服務的註冊方法。
+using AspNetLearning.Authentication;
 
 // 匯入問候 API 所在的命名空間，讓這個檔案可以使用 MapHelloEndpoints。
 using AspNetLearning.Endpoints;
 
 // 匯入 TodoService 所在的命名空間，讓 Program.cs 可以註冊這個服務。
 using AspNetLearning.Services;
+using AspNetLearning.OpenApi;
+using AspNetLearning.Hubs;
 
 // 匯入 User 與 ASP.NET Core 內建的密碼雜湊服務。
 using AspNetLearning.Models;
 using Microsoft.AspNetCore.Identity;
 
-// 匯入 JWT 驗證、簽章金鑰與文字編碼相關類別。
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics;
-using Microsoft.IdentityModel.Tokens;
-using System.Text;
 
 // 匯入 Entity Framework Core，讓程式可以使用 UseNpgsql 與 Migrate。
 using Microsoft.EntityFrameworkCore;
+using Scalar.AspNetCore;
 
 // 建立 WebApplicationBuilder，負責載入設定、註冊服務及準備 ASP.NET Core 應用程式。
 // args 代表啟動程式時傳入的命令列參數。
@@ -30,6 +29,15 @@ var builder = WebApplication.CreateBuilder(args);
 // 將 Controller 相關服務註冊到 ASP.NET Core 的 Dependency Injection 容器。
 // AddControllers 讓應用程式能辨識繼承 ControllerBase 並標有路由 Attribute 的類別。
 builder.Services.AddControllers();
+builder.Services.AddSignalR();
+// 同一個後端程序中的所有 Hub 連線共用會員額度。
+builder.Services.AddSingleton<ChatSendLimiter>();
+
+// 只在開發環境註冊可瀏覽的 API 文件，避免正式環境暴露內部路由與資料格式。
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddLearningOpenApi();
+}
 
 // 註冊 RFC 9457 Problem Details，統一驗證錯誤、404 與未預期例外的 JSON 格式。
 builder.Services.AddProblemDetails(options =>
@@ -53,58 +61,8 @@ builder.Services.AddProblemDetails(options =>
     };
 });
 
-// JWT 簽章金鑰至少需要 32 bytes，避免使用過短金鑰降低 HMAC-SHA256 安全性。
-string jwtKey = builder.Configuration["Jwt:Key"]
-    ?? throw new InvalidOperationException("找不到 Jwt:Key 設定。");
-
-if (Encoding.UTF8.GetByteCount(jwtKey) < 32)
-{
-    throw new InvalidOperationException("Jwt:Key 至少需要 32 bytes。");
-}
-
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        // 保留 JWT 原始 Claim 名稱，讓 Controller 可以直接讀取標準 sub Claim。
-        options.MapInboundClaims = false;
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidIssuer = builder.Configuration["Jwt:Issuer"],
-            ValidateAudience = true,
-            ValidAudience = builder.Configuration["Jwt:Audience"],
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero
-        };
-
-        options.Events = new JwtBearerEvents
-        {
-            // JWT 簽章與有效期限通過後，再確認會員仍存在，避免已刪除帳號繼續使用舊 Token。
-            OnTokenValidated = async context =>
-            {
-                if (context.Principal is null ||
-                    !context.Principal.TryGetUserId(out int userId))
-                {
-                    context.Fail("Token 缺少有效的會員 Id。");
-                    return;
-                }
-
-                AppDbContext dbContext = context.HttpContext.RequestServices
-                    .GetRequiredService<AppDbContext>();
-
-                // shortcut: 每個受保護請求查詢一次 users，流量增加時再加入快取或 Security Stamp。
-                bool userExists = await dbContext.Users.AnyAsync(user => user.Id == userId);
-
-                if (!userExists)
-                {
-                    context.Fail("Token 所屬會員不存在。");
-                }
-            }
-        };
-    });
+// 將 JWT 驗證細節集中在 Authentication；入口只顯示服務註冊順序。
+builder.Services.AddJwtAuthentication(builder.Configuration);
 
 // AddAuthorization 提供下一階段 [Authorize] 保護 API 所需的授權服務。
 builder.Services.AddAuthorization();
@@ -147,18 +105,26 @@ app.UseStatusCodePages();
 
 // 註冊 HTTP GET 路由。
 // "/" 代表網站根路徑，() => "Hello World!" 是收到請求後執行的 Lambda 運算式。
-app.MapGet("/", () => "Hello World!");
+app.MapGet("/", () => "Hello World!")
+    .WithSummary("確認 API 已啟動");
 
 // 載入第一階段的問候 API 路由。
 app.MapHelloEndpoints();
 
 if (app.Environment.IsDevelopment())
 {
+    // OpenAPI JSON 是機器可讀規格；Scalar 將同一份規格呈現為可試呼叫的頁面。
+    app.MapOpenApi();
+    app.MapScalarApiReference();
+
     // 只在開發環境提供測試端點，用來觀察全域例外處理與 Trace Id。
     app.MapGet("/debug/error", () =>
     {
         throw new InvalidOperationException("這是開發環境的預期測試例外。");
-    });
+    })
+    .WithSummary("觸發開發環境測試錯誤")
+    .WithDescription("刻意觸發 HTTP 500，用來觀察 Problem Details 與 Trace Id。")
+    .ProducesProblem(StatusCodes.Status500InternalServerError);
 }
 
 // 驗證 Authorization Header 中的 JWT，再執行端點設定的授權規則。
@@ -167,6 +133,14 @@ app.UseAuthorization();
 
 // 尋找 Controller 上的 Route、HttpGet、HttpPost、HttpPut 與 HttpDelete 等 Attribute，並建立對應路由。
 app.MapControllers();
+// 關閉開關時不提供 Hub 路由；一般 Todo API 仍可照常使用。
+if (builder.Configuration.GetValue("Features:TodoRealtime", true))
+{
+    app.MapHub<TodoHub>("/hubs/todos", options => options.CloseOnAuthenticationExpiration = true);
+}
+
+// 公開聊天室與 Todo 即時通知各有獨立的 Hub，兩者都必須先通過 JWT 驗證。
+app.MapHub<ChatHub>("/hubs/chat", options => options.CloseOnAuthenticationExpiration = true);
 
 // 啟動應用程式，開始監聽並處理 HTTP 請求。
 app.Run();

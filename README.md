@@ -9,12 +9,15 @@ AspNetLearning/
 ├── .devcontainer/
 │   └── devcontainer.json
 ├── Program.cs
+├── Authentication/
+│   └── JwtAuthenticationExtensions.cs
 ├── AspNetLearning.csproj
 ├── appsettings.json
 ├── appsettings.Development.json
 ├── compose.yaml
 ├── Contracts/
 │   ├── CreateTodoRequest.cs
+│   ├── HelloResponse.cs
 │   ├── LoginRequest.cs
 │   ├── LoginResponse.cs
 │   ├── RegisterRequest.cs
@@ -29,9 +32,13 @@ AspNetLearning/
 │   └── HelloEndpoints.cs
 ├── Extensions/
 │   └── ClaimsPrincipalExtensions.cs
+├── Hubs/
+│   ├── TodoHub.cs
+│   └── ChatHub.cs
 ├── frontend/
 │   ├── src/
 │   │   ├── components/CurrentUserPanel.vue
+│   │   ├── components/ChatPanel.vue
 │   │   ├── components/ErrorHandlingPanel.vue
 │   │   ├── components/LoginForm.vue
 │   │   ├── components/RegisterForm.vue
@@ -39,6 +46,7 @@ AspNetLearning/
 │   │   ├── services/apiClient.ts
 │   │   ├── services/authApi.ts
 │   │   ├── services/todoApi.ts
+│   │   ├── services/todoRealtime.ts
 │   │   ├── types/todo.ts
 │   │   ├── types/user.ts
 │   │   ├── App.vue
@@ -47,9 +55,12 @@ AspNetLearning/
 │   ├── package.json
 │   └── vite.config.ts
 ├── Models/
+│   ├── ChatMessage.cs
 │   ├── TodoItem.cs
 │   ├── RefreshToken.cs
 │   └── User.cs
+├── OpenApi/
+│   └── ApiDocumentation.cs
 ├── Services/
 │   ├── TokenService.cs
 │   ├── RefreshTokenService.cs
@@ -74,6 +85,11 @@ AspNetLearning/
 │   ├── 16-dashboard-navigation.md
 │   ├── 17-light-dark-theme.md
 │   ├── 18-refresh-token.md
+│   ├── 19-openapi-reference.md
+│   ├── 20-signalr-todo-updates.md
+│   ├── 21-jwt-configuration.md
+│   ├── 22-member-chat.md
+│   ├── websocket-signalr-flow.md
 │   └── development-roadmap.md
 ├── postman/
 │   ├── AspNetLearning.postman_collection.json
@@ -99,6 +115,7 @@ AspNetLearning/
 ### `Program.cs`
 
 ASP.NET Core 應用程式的進入點，負責建立、設定並啟動網站。
+JWT 驗證的詳細設定放在 `Authentication/JwtAuthenticationExtensions.cs`；`Program.cs` 只呼叫 `AddJwtAuthentication()`。閱讀方式請看 [第二十一課：整理 JWT 設定](docs/21-jwt-configuration.md)。
 
 ```csharp
 // 匯入問候 API 所在的命名空間。
@@ -227,7 +244,7 @@ JSON 回到 Vue，Vue 更新畫面
 在專案根目錄執行：
 
 ```sh
-docker compose up -d
+docker compose up -d --build
 ```
 
 開啟 Vue 前端：
@@ -242,9 +259,17 @@ http://localhost:8181
 http://localhost:8180
 ```
 
+開發環境的互動式 API 文件位於 [http://localhost:8180/scalar](http://localhost:8180/scalar)；可下載的 OpenAPI JSON 位於 [http://localhost:8180/openapi/v1.json](http://localhost:8180/openapi/v1.json)。文件與測試頁面不會在 Production 環境開放。使用方式請看 [第十九課：API 文件](docs/19-openapi-reference.md)。
+
+登入後在兩個前端分頁開啟「待辦事項」，於其中一頁新增、編輯或刪除，另一頁會透過 SignalR 自動更新。程式碼閱讀順序與連線說明請看 [第二十課：SignalR 即時通知](docs/20-signalr-todo-updates.md)。
+可在專案根目錄的 `.env` 設定 `TODO_REALTIME_ENABLED=false` 停用，再重建 app 與 frontend 容器；預設為啟用。
+
+登入後可在左側選擇「聊天室」，與其他會員即時收發訊息，重新進入仍能看到最近 50 則。這是 SignalR Hub 方法，不會列在 OpenAPI 的一般 HTTP 路由清單；實作與測試方式見 [第二十二課：會員聊天室](docs/22-member-chat.md)。
+想了解底層如何建立 WebSocket 連線與推送訊息，請看 [WebSocket 與 SignalR 流程圖](docs/websocket-signalr-flow.md)。
+
 第八階段的 Vue 與 TypeScript 說明請閱讀 `docs/08-vue-typescript-frontend.md`。
 
-後續功能規劃請閱讀 `docs/development-roadmap.md`；下一階段預計建立會員系統。
+後續功能規劃請閱讀 `docs/development-roadmap.md`。
 
 ## 查看執行紀錄
 
@@ -268,7 +293,31 @@ feat/* → dev → main
 - 功能分支透過 Pull Request 合併至 `dev`。
 - 測試完成後，再透過 Pull Request 將 `dev` 合併至 `main`。
 
+PR 指向 `dev` 或 `main` 時會自動執行建置與測試；檢查內容與結果位置見 [第二十三課：GitHub Actions CI](docs/23-ci-checks.md)。
+
 ## 學習課程
+
+聊天室延伸：[第二十四課：歷史訊息分頁](docs/24-chat-history-pagination.md)。
+
+閱讀歷史時的新訊息提示：[第二十五課：新訊息提示與回到最新](docs/25-chat-new-message-indicator.md)。
+
+聊天室重連：[第二十六課：斷線後分批補收](docs/26-chat-reconnect-catch-up.md)。
+
+聊天室引用：[第二十七課：回覆指定訊息](docs/27-chat-message-replies.md)。
+
+聊天室發送限流：[第二十八課：同一會員共用發送額度](docs/28-chat-message-rate-limit.md)。
+
+聊天室刪除：[第二十九課：刪除自己的訊息](docs/29-delete-own-chat-message.md)。
+
+聊天室重連同步刪除：[第三十課：重連後同步刪除與引用提示](docs/30-chat-reconnect-deletions.md)。
+
+聊天室編輯：[第三十一課：編輯自己的訊息](docs/31-edit-own-chat-message.md)。
+
+聊天室編輯歷史：[第三十二課：查看自己訊息的舊版本](docs/32-chat-message-edit-history.md)。
+
+聊天室分房：[第三十三課：用 SignalR 群組切換聊天室](docs/33-chat-rooms.md)。
+
+快速複習：[ASP.NET Core 名詞與概念速查](docs/aspnet-core-glossary.md)，包含 PHP／Laravel、Go 的相近概念對照。
 
 1. [第一課：讀懂問候 API](docs/01-hello-api.md)
 2. [第二課：讀懂 Class 與 List](docs/02-todo-list.md)
@@ -300,3 +349,5 @@ name = Andy
 Production 範本的 `baseUrl` 刻意留空，避免尚未部署時誤送請求。密碼、Token 與其他機密資料不可提交到 GitHub，應在 Postman 中設定為敏感值。
 
 登入後可依序執行「第十八課：更新 Access Token」與「第十八課：登出並撤銷 Refresh Token」。Postman 使用自己的 Cookie Jar 保存 HttpOnly Cookie；更新請求會把新 JWT 寫回 `accessToken` 變數。詳見 [Refresh Token 學習文件](docs/18-refresh-token.md)。
+
+依賴與容器安全檢查、剩餘漏洞及交接紀錄請見 [安全檢查紀錄](docs/dependency-security.md)。

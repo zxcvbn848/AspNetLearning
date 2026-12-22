@@ -23,11 +23,24 @@
 
 ## 待辦：API 文件
 
-- [ ] 建立可瀏覽的 API 文件，涵蓋各端點的請求與回應格式、狀態碼、JWT 授權、Refresh Token Cookie，以及操作範例。
+- [x] 建立可瀏覽的 API 文件，涵蓋各端點的請求與回應格式、狀態碼、JWT 授權、Refresh Token Cookie，以及操作範例。
 
 ## 待辦：WebSocket 即時通訊
 
-- [ ] 學習 WebSocket 的持續連線與即時推送，評估以 ASP.NET Core SignalR 建立簡單事件，再由 Vue 畫面接收；包含連線、斷線重連與會員授權的示範。
+- [x] 使用 ASP.NET Core SignalR 通知同一會員的 Vue 分頁重新載入 Todo；示範連線、重連與 JWT 授權。
+
+## 待辦：聊天室
+
+- [x] 建立會員公開聊天室，練習 SignalR 的雙向訊息、連線加入大廳與斷線離開、PostgreSQL 訊息保存及 Vue 即時顯示。
+- [x] 加入大廳與技術討論兩個公開房間，練習廣播與資料查詢的房間隔離。
+
+## 待辦：Postman 練習 SignalR
+
+- [ ] 另建 WebSocket Collection，示範 SignalR 連線協商、Hub 握手、JWT 授權與 `SendMessage` 訊息格式；保留現有 HTTP Collection，並附逐步操作說明。
+
+## 待辦：整理應用程式入口
+
+- [x] 將 `Program.cs` 中較長的 JWT 註冊與驗證設定移到獨立檔案，讓入口保留服務註冊、Middleware 順序與路由概覽；保持現有授權行為不變。
 
 ## 建議學習順序
 

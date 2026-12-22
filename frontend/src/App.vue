@@ -6,13 +6,16 @@ import ErrorHandlingPanel from './components/ErrorHandlingPanel.vue'
 import LoginForm from './components/LoginForm.vue'
 import RegisterForm from './components/RegisterForm.vue'
 import TodoListItem from './components/TodoListItem.vue'
+import ChatRooms from './components/ChatRooms.vue'
 import { logoutUser } from './services/authApi'
 import { authUnauthorizedEvent } from './services/apiClient'
 import { createTodoItem, deleteTodoItem, getTodoItems, updateTodoItem } from './services/todoApi'
+import { connectTodoUpdates } from './services/todoRealtime'
+import type { HubConnection } from '@microsoft/signalr'
 import type { TodoItem } from './types/todo'
 
 // 使用字串聯集限制頁面名稱，避免傳入拼錯或不存在的頁面。
-type DashboardPage = 'member' | 'todos' | 'errors' | 'status'
+type DashboardPage = 'member' | 'todos' | 'chat' | 'errors' | 'status'
 type AuthForm = 'login' | 'register'
 
 // 導覽項目的資料結構，讓按鈕可以用同一份陣列產生。
@@ -26,6 +29,7 @@ interface NavigationItem {
 const navigationItems: NavigationItem[] = [
   { id: 'member', label: '會員', description: '註冊、登入與會員資料' },
   { id: 'todos', label: '待辦事項', description: '管理自己的 Todo' },
+  { id: 'chat', label: '聊天室', description: '與其他會員即時聊天' },
   { id: 'errors', label: '錯誤測試', description: 'Problem Details' },
   { id: 'status', label: 'API 狀態', description: '連線與登入狀態' },
 ]
@@ -41,6 +45,8 @@ const isSuccess = ref(false)
 const isCreating = ref(false)
 const isLoggingOut = ref(false)
 const isConnected = ref(false)
+const realtimeState = ref<'connected' | 'reconnecting' | 'disconnected'>('disconnected')
+let realtimeConnection: HubConnection | null = null
 const editDialog = ref<HTMLDialogElement | null>(null)
 const editingTodo = ref<TodoItem | null>(null)
 const editTitle = ref('')
@@ -49,6 +55,8 @@ const isEditing = ref(false)
 const hasAccessToken = ref(Boolean(window.sessionStorage.getItem('accessToken')))
 // Vite 正式建置時 DEV 是 false，因此不會顯示刻意產生錯誤的學習區塊。
 const isDevelopment = import.meta.env.DEV
+// Vite 讀取容器環境變數；關閉時不建立 SignalR 連線，畫面也明確標示停用。
+const realtimeEnabled = import.meta.env.VITE_TODO_REALTIME_ENABLED !== 'false'
 // localStorage 會在關閉瀏覽器後保留選擇；未選過時維持原本的亮色模式。
 const isDark = ref(window.localStorage.getItem('aspnetlearning-theme') === 'dark')
 // data-theme 讓 CSS 根據同一個屬性切換整頁的色彩變數。
@@ -100,10 +108,37 @@ async function handleLoggedIn(): Promise<void> {
   hasAccessToken.value = true
   showMessage('')
   await loadTodos()
+  await startRealtime()
+}
+
+/** 每個已登入分頁各自連線；換帳號或登出時停止舊連線。 */
+async function startRealtime(): Promise<void> {
+  await stopRealtime()
+  if (!realtimeEnabled || !window.sessionStorage.getItem('accessToken')) return
+
+  const connection = connectTodoUpdates(
+    () => { void loadTodos() },
+    state => { if (realtimeConnection === connection) realtimeState.value = state },
+  )
+  realtimeConnection = connection
+  try {
+    await connection.start()
+    if (realtimeConnection === connection) realtimeState.value = 'connected'
+  } catch {
+    if (realtimeConnection === connection) realtimeState.value = 'disconnected'
+  }
+}
+
+async function stopRealtime(): Promise<void> {
+  const connection = realtimeConnection
+  realtimeConnection = null
+  realtimeState.value = 'disconnected'
+  await connection?.stop()
 }
 
 /** 清除目前分頁的登入資料，並讓會員與 Todo 畫面回到未登入狀態。 */
 function clearAuthState(message: string, success: boolean): void {
+  void stopRealtime()
   window.sessionStorage.removeItem('accessToken')
   hasAccessToken.value = false
   isConnected.value = false
@@ -259,12 +294,16 @@ function showError(error: unknown): void {
 // 元件掛載後監聽授權失效事件，並立即載入 PostgreSQL 中的 Todo。
 onMounted(() => {
   window.addEventListener(authUnauthorizedEvent, handleUnauthorized)
-  if (hasAccessToken.value) void loadTodos()
+  if (hasAccessToken.value) {
+    void loadTodos()
+    void startRealtime()
+  }
 })
 
 // 元件移除前解除全域事件，避免重複註冊造成同一事件執行多次。
 onBeforeUnmount(() => {
   window.removeEventListener(authUnauthorizedEvent, handleUnauthorized)
+  void stopRealtime()
 })
 </script>
 
@@ -351,7 +390,8 @@ onBeforeUnmount(() => {
           <div class="content-heading">
             <p class="eyebrow">Todo API</p>
             <h2 id="todo-page-heading">待辦事項</h2>
-            <p>新增、完成、修改與刪除目前會員的待辦事項。</p>
+            <p>新增、完成、修改與刪除目前會員的待辦事項。開兩個分頁可觀察即時同步。</p>
+            <p v-if="hasAccessToken" role="status">即時連線：{{ !realtimeEnabled ? '已停用' : realtimeState === 'connected' ? '已連線' : realtimeState === 'reconnecting' ? '重新連線中' : '未連線' }}</p>
           </div>
 
           <!-- prevent 阻止瀏覽器送出表單後重新整理整頁。 -->
@@ -403,6 +443,12 @@ onBeforeUnmount(() => {
           </section>
         </section>
 
+        <ChatRooms v-else-if="activePage === 'chat' && hasAccessToken" />
+        <section v-else-if="activePage === 'chat'" class="empty-page">
+          <h2>公開聊天室</h2>
+          <p>請先到會員頁登入，再進入聊天室。</p>
+        </section>
+
         <!-- 例外測試端點只存在於開發環境；正式建置改顯示說明文字。 -->
         <ErrorHandlingPanel v-else-if="activePage === 'errors' && isDevelopment" />
         <section v-else-if="activePage === 'errors'" class="empty-page">
@@ -425,6 +471,10 @@ onBeforeUnmount(() => {
             <div>
               <dt>Todo API</dt>
               <dd>{{ !hasAccessToken ? '登入後檢查' : isConnected ? '連線正常' : '無法連線' }}</dd>
+            </div>
+            <div>
+              <dt>SignalR 即時通知</dt>
+              <dd>{{ !realtimeEnabled ? '已停用' : !hasAccessToken ? '登入後連線' : realtimeState === 'connected' ? '已連線' : realtimeState === 'reconnecting' ? '重新連線中' : '未連線' }}</dd>
             </div>
             <div>
               <dt>前端環境</dt>
