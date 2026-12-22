@@ -55,6 +55,36 @@ const first = connect(firstToken, firstReceived)
 const second = connect(secondToken, secondReceived)
 
 try {
+  const techCounts = []
+  const lobbyCounts = []
+  const techTab = connect(firstToken, [], 'tech')
+  const sameMember = connect(firstToken, [], 'tech')
+  const otherMember = connect(secondToken, [], 'tech')
+  const lobbyTab = connect(firstToken, [], 'lobby')
+  techTab.on('OnlineCountChanged', snapshot => techCounts.push(snapshot))
+  lobbyTab.on('OnlineCountChanged', snapshot => lobbyCounts.push(snapshot))
+  try {
+    await lobbyTab.start()
+    await waitFor(lobbyCounts, 1)
+    await techTab.start()
+    await waitFor(techCounts, 1)
+    await sameMember.start()
+    await waitFor(techCounts, 2)
+    await otherMember.start()
+    await waitFor(techCounts, 3)
+    await sameMember.stop()
+    await waitFor(techCounts, 4)
+    await otherMember.stop()
+    await waitFor(techCounts, 5)
+    await otherMember.start()
+    await waitFor(techCounts, 6)
+    assert.deepEqual(techCounts.map(snapshot => snapshot.count), [1, 1, 2, 2, 1, 2])
+    assert.ok(techCounts.every((snapshot, index) => index === 0 || snapshot.version > techCounts[index - 1].version))
+    assert.equal(lobbyCounts.length, 1)
+  } finally {
+    await Promise.all([techTab.stop(), sameMember.stop(), otherMember.stop(), lobbyTab.stop()])
+  }
+
   await Promise.all([first.start(), second.start()])
   const before = await first.invoke('GetRecentMessages')
   await assert.rejects(first.invoke('SendMessage', '   '))
@@ -372,7 +402,8 @@ try {
   } finally {
     await unknownRoom.stop()
   }
-  console.log('PASS: 認證、回覆、分頁、限流、編輯、刪除、重連及房間隔離')
+
+  console.log('PASS: 認證、回覆、分頁、限流、編輯、刪除、重連、房間隔離與在線人數')
 } finally {
   await Promise.all([first.stop(), second.stop()])
 }
