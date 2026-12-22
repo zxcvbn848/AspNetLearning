@@ -25,6 +25,8 @@ public static class ApiDocumentation
 
                         在 `/hubs/chat` 使用登入取得的 Access Token 建立 SignalR 連線。用 `connection.invoke()` 呼叫方法，用 `connection.on()` 接收伺服器事件。
 
+                        支援 `?room=lobby`（大廳）和 `?room=tech`（技術討論）。省略 `room` 時進入大廳。切換房間時以新網址建立連線。查詢、訊息引用、編輯歷史與廣播都限定在連線所屬的房間。
+
                         ### 前端呼叫
 
                         | 方法 | 參數 | 結果 |
@@ -58,7 +60,7 @@ public static class ApiDocumentation
                         import { HubConnectionBuilder } from '@microsoft/signalr'
 
                         const connection = new HubConnectionBuilder()
-                          .withUrl('/hubs/chat', { accessTokenFactory: () => accessToken })
+                          .withUrl('/hubs/chat?room=tech', { accessTokenFactory: () => accessToken })
                           .withAutomaticReconnect()
                           .build()
 

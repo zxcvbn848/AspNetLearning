@@ -315,6 +315,8 @@ PR 指向 `dev` 或 `main` 時會自動執行建置與測試；檢查內容與�
 
 聊天室編輯歷史：[第三十二課：查看自己訊息的舊版本](docs/32-chat-message-edit-history.md)。
 
+聊天室分房：[第三十三課：用 SignalR 群組切換聊天室](docs/33-chat-rooms.md)。
+
 快速複習：[ASP.NET Core 名詞與概念速查](docs/aspnet-core-glossary.md)，包含 PHP／Laravel、Go 的相近概念對照。
 
 1. [第一課：讀懂問候 API](docs/01-hello-api.md)

@@ -6,6 +6,9 @@ public sealed class ChatMessage
     /// <summary>訊息編號。</summary>
     public long Id { get; init; }
 
+    /// <summary>訊息所在的公開聊天室。</summary>
+    public required string Room { get; init; }
+
     /// <summary>發送者的會員編號，不公開 Email。</summary>
     public int UserId { get; init; }
 

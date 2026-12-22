@@ -111,6 +111,8 @@ public sealed class AppDbContext : DbContext
         {
             entity.ToTable("chat_messages");
             entity.HasKey(message => message.Id);
+            entity.Property(message => message.Room).IsRequired().HasMaxLength(24);
+            entity.HasIndex(message => new { message.Room, message.Id });
             entity.Property(message => message.Content).IsRequired().HasMaxLength(500);
             entity.Property(message => message.CreatedAtUtc).IsRequired();
             entity.HasOne(message => message.Author).WithMany().HasForeignKey(message => message.UserId).OnDelete(DeleteBehavior.Cascade);
