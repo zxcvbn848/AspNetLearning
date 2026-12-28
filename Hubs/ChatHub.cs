@@ -17,6 +17,8 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter,
     private const string Lobby = "lobby";
     private const string Tech = "tech";
     private static readonly object RoomKey = new();
+    private static readonly object TypingMemberKey = new();
+    private static readonly object TypingUpdatedAtKey = new();
     private string Room => (string)Context.Items[RoomKey]!;
 
     /// <summary>連線後加入指定房間；斷線時 SignalR 會自動移除群組成員。</summary>
@@ -43,6 +45,8 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter,
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        await StopTyping();
+
         if (Context.Items.TryGetValue(RoomKey, out var joinedRoom) && joinedRoom is string room &&
             Context.User is not null && Context.User.TryGetUserId(out int userId) &&
             presence.Leave(room, userId) is ChatOnlineCount count)
@@ -51,6 +55,40 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter,
         }
 
         await base.OnDisconnectedAsync(exception);
+    }
+
+    /// <summary>只對同房的其他連線更新輸入狀態。</summary>
+    public async Task StartTyping()
+    {
+        if (Context.User is null || !Context.User.TryGetUserId(out int userId)) return;
+
+        long now = Environment.TickCount64;
+        if (Context.Items.TryGetValue(TypingUpdatedAtKey, out var previous) &&
+            previous is long updatedAt && now - updatedAt < 1000)
+        {
+            return;
+        }
+
+        if (!Context.Items.TryGetValue(TypingMemberKey, out var member) || member is not ChatTypingMember typingMember)
+        {
+            string? nickname = await dbContext.Users
+                .Where(user => user.Id == userId)
+                .Select(user => user.Nickname)
+                .SingleOrDefaultAsync(Context.ConnectionAborted);
+            typingMember = new ChatTypingMember(Context.ConnectionId, userId, nickname);
+            Context.Items[TypingMemberKey] = typingMember;
+        }
+
+        Context.Items[TypingUpdatedAtKey] = now;
+        await Clients.OthersInGroup(Room).SendAsync("TypingStarted", typingMember);
+    }
+
+    /// <summary>清除目前連線的輸入提示，同一會員其他分頁的提示仍可保留。</summary>
+    public Task StopTyping()
+    {
+        if (!Context.Items.Remove(TypingUpdatedAtKey)) return Task.CompletedTask;
+
+        return Clients.OthersInGroup(Room).SendAsync("TypingStopped", Context.ConnectionId);
     }
 
     /// <summary>讀取最近 50 則訊息，供初次進入與確認補收終點。</summary>

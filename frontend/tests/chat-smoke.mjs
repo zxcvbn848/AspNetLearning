@@ -63,6 +63,14 @@ try {
   const lobbyTab = connect(firstToken, [], 'lobby')
   techTab.on('OnlineCountChanged', snapshot => techCounts.push(snapshot))
   lobbyTab.on('OnlineCountChanged', snapshot => lobbyCounts.push(snapshot))
+  const techTyping = []
+  const senderTyping = []
+  const lobbyTyping = []
+  const typingStops = []
+  techTab.on('TypingStarted', member => techTyping.push(member))
+  otherMember.on('TypingStarted', member => senderTyping.push(member))
+  lobbyTab.on('TypingStarted', member => lobbyTyping.push(member))
+  techTab.on('TypingStopped', connectionId => typingStops.push(connectionId))
   try {
     await lobbyTab.start()
     await waitFor(lobbyCounts, 1)
@@ -72,9 +80,24 @@ try {
     await waitFor(techCounts, 2)
     await otherMember.start()
     await waitFor(techCounts, 3)
+    await otherMember.invoke('StartTyping')
+    await otherMember.invoke('StartTyping')
+    await waitFor(techTyping, 1)
+    assert.deepEqual(Object.keys(techTyping[0]).sort(), ['connectionId', 'nickname', 'userId'])
+    assert.equal(techTyping[0].nickname, '小華')
+    await otherMember.invoke('StopTyping')
+    await waitFor(typingStops, 1)
+    assert.equal(typingStops[0], techTyping[0].connectionId)
+    assert.equal(techTyping.length, 1)
+    assert.equal(senderTyping.length, 0)
+    assert.equal(lobbyTyping.length, 0)
+    await otherMember.invoke('StartTyping')
+    await waitFor(techTyping, 2)
     await sameMember.stop()
     await waitFor(techCounts, 4)
     await otherMember.stop()
+    await waitFor(typingStops, 2)
+    assert.equal(typingStops[1], techTyping[1].connectionId)
     await waitFor(techCounts, 5)
     await otherMember.start()
     await waitFor(techCounts, 6)
@@ -403,7 +426,7 @@ try {
     await unknownRoom.stop()
   }
 
-  console.log('PASS: 認證、回覆、分頁、限流、編輯、刪除、重連、房間隔離與在線人數')
+  console.log('PASS: 認證、回覆、分頁、限流、編輯、刪除、重連、房間隔離、在線人數與輸入提示')
 } finally {
   await Promise.all([first.stop(), second.stop()])
 }

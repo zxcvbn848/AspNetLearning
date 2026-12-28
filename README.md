@@ -321,6 +321,8 @@ PR 指向 `dev` 或 `main` 時會自動執行建置與測試；檢查內容與�
 
 會員註冊流程：[第三十五課：註冊後自動登入](docs/35-register-auto-login.md)。
 
+聊天室輸入提示：[第三十六課：顯示正在輸入的會員](docs/36-chat-typing-indicator.md)。
+
 快速複習：[ASP.NET Core 名詞與概念速查](docs/aspnet-core-glossary.md)，包含 PHP／Laravel、Go 的相近概念對照。
 
 1. [第一課：讀懂問候 API](docs/01-hello-api.md)
