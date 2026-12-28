@@ -1,44 +1,52 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { registerUser } from '../services/authApi'
+import { loginUser, registerUser } from '../services/authApi'
+import type { LoginResponse } from '../types/user'
+
+const emit = defineEmits<{
+  loggedIn: [session: LoginResponse]
+  loginFailed: [email: string]
+}>()
 
 const email = ref('')
 const nickname = ref('')
 const password = ref('')
 const passwordConfirmation = ref('')
 const message = ref('')
-const isSuccess = ref(false)
-const isSubmitting = ref(false)
+const isSubmitting = defineModel<boolean>('submitting', { required: true })
 
 /** 驗證兩次密碼後，呼叫會員註冊 API。 */
 async function submitRegistration(): Promise<void> {
+  if (isSubmitting.value) return
   if (password.value !== passwordConfirmation.value) {
-    showMessage('兩次輸入的密碼不一致。')
+    message.value = '兩次輸入的密碼不一致。'
     return
   }
 
   isSubmitting.value = true
-  showMessage('')
+  message.value = ''
+  const submittedEmail = email.value.trim()
+  const submittedPassword = password.value
+  let registeredEmail: string | undefined
 
   try {
-    const user = await registerUser(email.value.trim(), password.value, nickname.value.trim() || undefined)
-    email.value = ''
-    nickname.value = ''
+    const user = await registerUser(submittedEmail, submittedPassword, nickname.value.trim() || undefined)
+    registeredEmail = user.email
     password.value = ''
     passwordConfirmation.value = ''
-    showMessage(`會員 ${user.email} 註冊成功，會員編號為 ${user.id}。`, true)
+    const session = await loginUser(registeredEmail, submittedPassword)
+    emit('loggedIn', session)
   } catch (error) {
-    showMessage(error instanceof Error ? error.message : '發生未預期的錯誤。')
+    if (registeredEmail !== undefined) {
+      emit('loginFailed', registeredEmail)
+    } else {
+      message.value = error instanceof Error ? error.message : '發生未預期的錯誤。'
+    }
   } finally {
     isSubmitting.value = false
   }
 }
 
-/** 統一更新註冊結果文字與顯示顏色。 */
-function showMessage(text: string, success = false): void {
-  message.value = text
-  isSuccess.value = success
-}
 </script>
 
 <template>
@@ -99,11 +107,11 @@ function showMessage(text: string, success = false): void {
       </div>
 
       <button type="submit" :disabled="isSubmitting">
-        {{ isSubmitting ? '註冊中…' : '建立會員' }}
+        {{ isSubmitting ? '建立會員並登入中…' : '建立會員' }}
       </button>
     </form>
 
-    <p class="message" :class="{ success: isSuccess }" aria-live="polite">
+    <p class="message" aria-live="polite">
       {{ message }}
     </p>
   </section>
