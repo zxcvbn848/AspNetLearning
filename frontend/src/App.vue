@@ -13,6 +13,7 @@ import { createTodoItem, deleteTodoItem, getTodoItems, updateTodoItem } from './
 import { connectTodoUpdates } from './services/todoRealtime'
 import type { HubConnection } from '@microsoft/signalr'
 import type { TodoItem } from './types/todo'
+import type { LoginResponse } from './types/user'
 
 // 使用字串聯集限制頁面名稱，避免傳入拼錯或不存在的頁面。
 type DashboardPage = 'member' | 'todos' | 'chat' | 'errors' | 'status'
@@ -38,6 +39,8 @@ const navigationItems: NavigationItem[] = [
 const activePage = ref<DashboardPage>('member')
 // 未登入時只顯示一張會員表單，避免登入與註冊表單同時拉長頁面。
 const activeAuthForm = ref<AuthForm>('login')
+const isAuthenticating = ref(false)
+const loginEmail = ref('')
 const todos = ref<TodoItem[]>([])
 const newTitle = ref('')
 const message = ref('')
@@ -104,11 +107,19 @@ async function loadTodos(): Promise<void> {
 }
 
 /** 登入成功後重新載入會員區塊與該會員的 Todo。 */
-async function handleLoggedIn(): Promise<void> {
+async function handleLoggedIn(session: LoginResponse): Promise<void> {
+  window.sessionStorage.setItem('accessToken', session.accessToken)
   hasAccessToken.value = true
+  loginEmail.value = ''
   showMessage('')
   await loadTodos()
   await startRealtime()
+}
+
+function handleRegistrationLoginFailed(email: string): void {
+  loginEmail.value = email
+  activeAuthForm.value = 'login'
+  showMessage('帳號已建立，但自動登入失敗。請輸入密碼登入。')
 }
 
 /** 每個已登入分頁各自連線；換帳號或登出時停止舊連線。 */
@@ -333,6 +344,7 @@ onBeforeUnmount(() => {
           class="nav-button"
           :class="{ active: activePage === item.id }"
           :aria-current="activePage === item.id ? 'page' : undefined"
+          :disabled="isAuthenticating"
           @click="selectPage(item.id)"
         >
           <span>{{ item.label }}</span>
@@ -361,6 +373,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 :class="{ active: activeAuthForm === 'login' }"
+                :disabled="isAuthenticating"
                 @click="activeAuthForm = 'login'"
               >
                 登入
@@ -368,6 +381,7 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 :class="{ active: activeAuthForm === 'register' }"
+                :disabled="isAuthenticating"
                 @click="activeAuthForm = 'register'"
               >
                 註冊
@@ -377,9 +391,16 @@ onBeforeUnmount(() => {
             <!-- v-if 只建立目前選擇的表單，切換時會清除尚未送出的輸入內容。 -->
             <LoginForm
               v-if="activeAuthForm === 'login'"
+              v-model:submitting="isAuthenticating"
+              :initial-email="loginEmail"
               @logged-in="handleLoggedIn"
             />
-            <RegisterForm v-else />
+            <RegisterForm
+              v-else
+              v-model:submitting="isAuthenticating"
+              @logged-in="handleLoggedIn"
+              @login-failed="handleRegistrationLoginFailed"
+            />
           </template>
 
           <!-- 登入後只顯示會員資料，登出按鈕位於左側導覽列。 -->

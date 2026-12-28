@@ -1,45 +1,36 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { loginUser } from '../services/authApi'
+import type { LoginResponse } from '../types/user'
 
+const props = defineProps<{ initialEmail: string }>()
 const emit = defineEmits<{
-  loggedIn: []
+  loggedIn: [session: LoginResponse]
 }>()
 
-const email = ref('')
+const email = ref(props.initialEmail)
 const password = ref('')
 const message = ref('')
-const isSuccess = ref(false)
-const isSubmitting = ref(false)
+const isSubmitting = defineModel<boolean>('submitting', { required: true })
 
-/** 呼叫登入 API，並在目前瀏覽器分頁保存 JWT。 */
+/** 驗證帳密，登入成功後交給上層建立分頁的登入狀態。 */
 async function submitLogin(): Promise<void> {
+  if (isSubmitting.value) return
   isSubmitting.value = true
-  showMessage('')
+  message.value = ''
 
   try {
     const result = await loginUser(email.value.trim(), password.value)
 
-    // sessionStorage 關閉分頁後就會清除；下一階段會用它呼叫受保護 API。
-    window.sessionStorage.setItem('accessToken', result.accessToken)
-    emit('loggedIn')
     password.value = ''
-
-    const expiresAt = new Date(result.expiresAtUtc).toLocaleString('zh-TW')
-    showMessage(`歡迎 ${result.user.email}，Token 有效至 ${expiresAt}。`, true)
+    emit('loggedIn', result)
   } catch (error) {
-    window.sessionStorage.removeItem('accessToken')
-    showMessage(error instanceof Error ? error.message : '發生未預期的錯誤。')
+    message.value = error instanceof Error ? error.message : '發生未預期的錯誤。'
   } finally {
     isSubmitting.value = false
   }
 }
 
-/** 統一更新登入結果文字與顯示顏色。 */
-function showMessage(text: string, success = false): void {
-  message.value = text
-  isSuccess.value = success
-}
 </script>
 
 <template>
@@ -84,7 +75,7 @@ function showMessage(text: string, success = false): void {
       </button>
     </form>
 
-    <p class="message" :class="{ success: isSuccess }" aria-live="polite">
+    <p class="message" aria-live="polite">
       {{ message }}
     </p>
   </section>
