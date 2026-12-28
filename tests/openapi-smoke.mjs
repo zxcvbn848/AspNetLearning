@@ -11,7 +11,8 @@ assert.match(document.info.description, /## 聊天室 SignalR Hub/)
 assert.match(document.info.description, /\?room=lobby/)
 assert.match(document.info.description, /\?room=tech/)
 for (const name of ['GetRecentMessages', 'GetOlderMessages', 'GetNewerMessages', 'GetMissingMessageIds', 'GetMessageChanges',
-  'SendMessage', 'SendReply', 'EditMessage', 'GetMessageEditHistory', 'DeleteMessage', 'MessageReceived', 'MessageEdited', 'MessageDeleted']) {
+  'SendMessage', 'SendReply', 'EditMessage', 'GetMessageEditHistory', 'DeleteMessage', 'MessageReceived', 'MessageEdited',
+  'MessageDeleted', 'OnlineCountChanged']) {
   assert.ok(document.info.description.includes(`\`${name}`), `缺少聊天室文件項目 ${name}`)
 }
 assert.ok(document.components.securitySchemes.Bearer)

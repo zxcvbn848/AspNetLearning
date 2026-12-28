@@ -12,7 +12,7 @@ namespace AspNetLearning.Hubs;
 
 /// <summary>登入會員共用的公開聊天室，每條連線對應一個房間。</summary>
 [Authorize]
-public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter) : Hub
+public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter, ChatRoomPresence presence) : Hub
 {
     private const string Lobby = "lobby";
     private const string Tech = "tech";
@@ -29,9 +29,28 @@ public sealed class ChatHub(AppDbContext dbContext, ChatSendLimiter sendLimiter)
             Tech => Tech,
             _ => throw new HubException("找不到指定的聊天室。")
         };
-        Context.Items[RoomKey] = room;
+        if (Context.User is null || !Context.User.TryGetUserId(out int userId))
+        {
+            throw new HubException("找不到登入會員。");
+        }
+
         await Groups.AddToGroupAsync(Context.ConnectionId, room);
+        Context.Items[RoomKey] = room;
+        ChatOnlineCount count = presence.Join(room, userId);
+        await Clients.Group(room).SendAsync("OnlineCountChanged", count);
         await base.OnConnectedAsync();
+    }
+
+    public override async Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (Context.Items.TryGetValue(RoomKey, out var joinedRoom) && joinedRoom is string room &&
+            Context.User is not null && Context.User.TryGetUserId(out int userId) &&
+            presence.Leave(room, userId) is ChatOnlineCount count)
+        {
+            await Clients.Group(room).SendAsync("OnlineCountChanged", count);
+        }
+
+        await base.OnDisconnectedAsync(exception);
     }
 
     /// <summary>讀取最近 50 則訊息，供初次進入與確認補收終點。</summary>

@@ -21,6 +21,7 @@ interface ChatHistoryPage {
 }
 
 const props = defineProps<{ room: string }>()
+const onlineCount = ref<{ count: number; version: number } | null>(null)
 
 const messages = ref<ChatMessage[]>([])
 const draft = ref('')
@@ -271,6 +272,7 @@ async function loadOlder(): Promise<void> {
 async function connect(): Promise<void> {
   if (status.value === 'connecting' || status.value === 'reconnecting') return
   status.value = 'connecting'
+  onlineCount.value = null
   errorMessage.value = ''
   await connection?.stop()
 
@@ -282,8 +284,14 @@ async function connect(): Promise<void> {
   hub.on('MessageReceived', (message: ChatMessage) => { void addMessages([message], 'new') })
   hub.on('MessageDeleted', (id: number) => { removeMessages([id]) })
   hub.on('MessageEdited', (edit: ChatMessageEdit) => { applyEdits([edit]) })
+  hub.on('OnlineCountChanged', (count: { count: number; version: number }) => {
+    if (!disposed && connection === hub && count.version > (onlineCount.value?.version ?? 0)) {
+      onlineCount.value = count
+    }
+  })
   hub.onreconnecting(() => {
     rememberCatchUpStart()
+    onlineCount.value = null
     status.value = 'reconnecting'
   })
   hub.onreconnected(() => {
@@ -294,6 +302,7 @@ async function connect(): Promise<void> {
   hub.onclose(() => {
     if (disposed || connection !== hub) return
     rememberCatchUpStart()
+    onlineCount.value = null
     status.value = 'disconnected'
   })
 
@@ -355,6 +364,7 @@ onBeforeUnmount(() => {
 
     <p role="status" class="chat-status">
       連線狀態：{{ status === 'connected' ? '已連線' : status === 'reconnecting' ? '重新連線中' : status === 'connecting' ? '連線中' : '未連線' }}
+      <span v-if="status === 'connected' && onlineCount">{{ onlineCount.count }} 人在線</span>
       <button v-if="status === 'disconnected'" type="button" class="secondary-button" @click="connect">重新連線</button>
     </p>
 
