@@ -27,7 +27,7 @@ export function useChatTyping(
 
     const names = [...members.values()]
     if (names.length > 2) return `${names.length} 人正在輸入…`
-    return names.length ? `${names.join('、')}正在輸入…` : ''
+    return names.length ? `${names.join('、')} 正在輸入…` : ''
   })
 
   function remove(connectionId: string): void {

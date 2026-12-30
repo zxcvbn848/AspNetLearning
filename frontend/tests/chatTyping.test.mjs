@@ -11,14 +11,14 @@ test('輸入提示依會員顯示，個別分頁可更新、停止及逾時', ({
   typing.receive({ connectionId: 'own-tab', userId: 1, nickname: '自己' })
   typing.receive(first)
   typing.receive(second)
-  assert.equal(typing.label.value, '小華正在輸入…')
+  assert.equal(typing.label.value, '小華 正在輸入…')
   typing.remove(first.connectionId)
-  assert.equal(typing.label.value, '小華正在輸入…')
+  assert.equal(typing.label.value, '小華 正在輸入…')
 
   mock.timers.tick(4_000)
   typing.receive(second)
   mock.timers.tick(1_000)
-  assert.equal(typing.label.value, '小華正在輸入…')
+  assert.equal(typing.label.value, '小華 正在輸入…')
   mock.timers.tick(4_000)
   assert.equal(typing.label.value, '')
 
