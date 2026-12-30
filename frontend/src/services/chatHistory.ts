@@ -19,6 +19,17 @@ export interface ChatMessageChanges {
   edits: ChatMessageEdit[]
 }
 
+interface ChatRevision {
+  version: number
+  content: string
+  replacedAtUtc: string
+}
+
+export interface ChatHistoryPage {
+  revisions: ChatRevision[]
+  nextBeforeVersion: number | null
+}
+
 /** 補收固定範圍；即時廣播不會推進查詢游標。 */
 export async function loadChatGap<T extends { id: number }>(
   afterId: number,
