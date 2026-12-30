@@ -8,6 +8,7 @@ import {
   type ChatMessage, type ChatMessageChanges, type ChatMessageEdit,
 } from '../services/chatHistory'
 import { useChatReadingState } from '../composables/useChatReadingState'
+import { useChatTyping, type TypingMember } from '../composables/useChatTyping'
 
 interface ChatRevision {
   version: number
@@ -56,6 +57,13 @@ let historyLoaded = false
 let catchUpAfter: number | null = null
 let historyVersion = 0
 let olderBeforeId: number | null = null
+const typing = useChatTyping(currentUserId, (method) => {
+  if (connection?.state === HubConnectionState.Connected) {
+    // 輸入提示為短暫狀態，傳送失敗由接收端逾時清除。
+    void connection.send(method).catch(() => {})
+  }
+})
+const typingLabel = typing.label
 
 /** 合併歷史與即時訊息；重連時同一則可能出現兩次，所以以 Id 去重。 */
 async function addMessages(incoming: ChatMessage[], source: 'new' | 'recent' | 'older'): Promise<void> {
@@ -273,6 +281,7 @@ async function connect(): Promise<void> {
   if (status.value === 'connecting' || status.value === 'reconnecting') return
   status.value = 'connecting'
   onlineCount.value = null
+  typing.reset()
   errorMessage.value = ''
   await connection?.stop()
 
@@ -284,6 +293,12 @@ async function connect(): Promise<void> {
   hub.on('MessageReceived', (message: ChatMessage) => { void addMessages([message], 'new') })
   hub.on('MessageDeleted', (id: number) => { removeMessages([id]) })
   hub.on('MessageEdited', (edit: ChatMessageEdit) => { applyEdits([edit]) })
+  hub.on('TypingStarted', (member: TypingMember) => {
+    if (!disposed && connection === hub) typing.receive(member)
+  })
+  hub.on('TypingStopped', (connectionId: string) => {
+    if (!disposed && connection === hub) typing.remove(connectionId)
+  })
   hub.on('OnlineCountChanged', (count: { count: number; version: number }) => {
     if (!disposed && connection === hub && count.version > (onlineCount.value?.version ?? 0)) {
       onlineCount.value = count
@@ -292,6 +307,7 @@ async function connect(): Promise<void> {
   hub.onreconnecting(() => {
     rememberCatchUpStart()
     onlineCount.value = null
+    typing.reset()
     status.value = 'reconnecting'
   })
   hub.onreconnected(() => {
@@ -303,6 +319,7 @@ async function connect(): Promise<void> {
     if (disposed || connection !== hub) return
     rememberCatchUpStart()
     onlineCount.value = null
+    typing.reset()
     status.value = 'disconnected'
   })
 
@@ -330,6 +347,7 @@ async function sendMessage(): Promise<void> {
   const text = draft.value.trim()
   if (sending.value || !text || text.length > 500 || !connection || connection.state !== HubConnectionState.Connected) return
   sending.value = true
+  typing.stop()
   errorMessage.value = ''
   try {
     if (replyTarget.value) {
@@ -350,6 +368,7 @@ async function sendMessage(): Promise<void> {
 onMounted(() => { void connect() })
 onBeforeUnmount(() => {
   disposed = true
+  typing.reset()
   void connection?.stop()
 })
 </script>
@@ -424,13 +443,14 @@ onBeforeUnmount(() => {
 
     <form class="chat-form" @submit.prevent="sendMessage">
       <label for="chat-draft">新訊息</label>
+      <p class="chat-typing-status" role="status">{{ typingLabel }}</p>
       <div v-if="replyTarget" class="chat-quote">
         <strong>回覆 {{ replyTarget.nickname || `會員 #${replyTarget.userId}` }}</strong>
         <p>{{ replyTarget.content }}</p>
         <button type="button" class="secondary-button chat-reply-button" :disabled="sending" @click="replyTargetId = null">取消回覆</button>
       </div>
       <div class="input-row">
-        <input id="chat-draft" ref="draftInput" v-model="draft" maxlength="500" autocomplete="off" placeholder="輸入訊息（最多 500 字）" :disabled="status !== 'connected'" :readonly="sending">
+        <input id="chat-draft" ref="draftInput" v-model="draft" maxlength="500" autocomplete="off" placeholder="輸入訊息（最多 500 字）" :disabled="status !== 'connected'" :readonly="sending" @input="typing.input(($event.target as HTMLInputElement).value)">
         <button type="submit" :disabled="status !== 'connected' || sending || !draft.trim()">{{ sending ? '傳送中…' : '傳送' }}</button>
       </div>
       <p class="chat-error" role="alert">{{ errorMessage }}</p>
@@ -493,6 +513,7 @@ onBeforeUnmount(() => {
 .chat-self-badge { display: inline-block; margin-inline-start: .35em; font-weight: 700; color: var(--primary); }
 .chat-form { display: grid; gap: 10px; margin-top: 20px; }
 .chat-form label { font-weight: 700; }
+.chat-typing-status { min-height: 1.4em; margin: 0; color: var(--muted); font-size: 0.9rem; }
 .chat-form .input-row { display: flex; gap: 10px; }
 .chat-form input, .chat-edit-form input { flex: 1; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--text); background: var(--field); }
 .chat-edit-form input { display: block; width: 100%; margin-top: 8px; }
