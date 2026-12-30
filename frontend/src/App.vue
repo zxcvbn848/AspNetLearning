@@ -56,6 +56,8 @@ const editTitle = ref('')
 const editError = ref('')
 const isEditing = ref(false)
 const hasAccessToken = ref(Boolean(window.sessionStorage.getItem('accessToken')))
+// 登入或離開工作階段才更新識別，Access Token 輪替時維持同一個工作階段。
+let authSessionVersion = 0
 // Vite 正式建置時 DEV 是 false，因此不會顯示刻意產生錯誤的學習區塊。
 const isDevelopment = import.meta.env.DEV
 // Vite 讀取容器環境變數；關閉時不建立 SignalR 連線，畫面也明確標示停用。
@@ -84,8 +86,8 @@ function selectPage(page: DashboardPage): void {
 
 /** 從 ASP.NET Core API 重新取得所有 Todo。 */
 async function loadTodos(): Promise<void> {
-  const accessToken = window.sessionStorage.getItem('accessToken')
-  if (!accessToken) {
+  const sessionVersion = authSessionVersion
+  if (!window.sessionStorage.getItem('accessToken')) {
     todos.value = []
     hasAccessToken.value = false
     showMessage('登入後即可管理自己的待辦事項。')
@@ -95,12 +97,12 @@ async function loadTodos(): Promise<void> {
   try {
     const items = await getTodoItems()
     // 回應抵達前若已登出或換帳號，就捨棄過期資料。
-    if (window.sessionStorage.getItem('accessToken') !== accessToken) return
+    if (sessionVersion !== authSessionVersion) return
     todos.value = items
     hasAccessToken.value = true
     isConnected.value = true
   } catch (error) {
-    if (window.sessionStorage.getItem('accessToken') !== accessToken) return
+    if (sessionVersion !== authSessionVersion) return
     showError(error)
     isConnected.value = false
   }
@@ -108,12 +110,13 @@ async function loadTodos(): Promise<void> {
 
 /** 登入成功後重新載入會員區塊與該會員的 Todo。 */
 async function handleLoggedIn(session: LoginResponse): Promise<void> {
+  const sessionVersion = ++authSessionVersion
   window.sessionStorage.setItem('accessToken', session.accessToken)
   hasAccessToken.value = true
   loginEmail.value = ''
   showMessage('')
   await loadTodos()
-  await startRealtime()
+  if (sessionVersion === authSessionVersion) await startRealtime()
 }
 
 function handleRegistrationLoginFailed(email: string): void {
@@ -149,6 +152,7 @@ async function stopRealtime(): Promise<void> {
 
 /** 清除目前分頁的登入資料，並讓會員與 Todo 畫面回到未登入狀態。 */
 function clearAuthState(message: string, success: boolean): void {
+  authSessionVersion++
   void stopRealtime()
   window.sessionStorage.removeItem('accessToken')
   hasAccessToken.value = false
@@ -313,6 +317,7 @@ onMounted(() => {
 
 // 元件移除前解除全域事件，避免重複註冊造成同一事件執行多次。
 onBeforeUnmount(() => {
+  authSessionVersion++
   window.removeEventListener(authUnauthorizedEvent, handleUnauthorized)
   void stopRealtime()
 })
